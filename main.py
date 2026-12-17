@@ -634,8 +634,19 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # mount below. FileResponse 404s cleanly if a file is ever missing,
 # instead of crashing the app - same defensive pattern used elsewhere
 # in this file for optional assets.
-def _root_image_response(filename: str):
+def _asset_path(filename: str) -> str:
+    """Path of a root-level asset, ignoring upper/lower case in its name
+    (Vercel is case-sensitive: "Letterhead.png" != "letterhead.png")."""
     path = os.path.join(BASE_DIR, filename)
+    if not os.path.isfile(path):
+        for entry in os.listdir(BASE_DIR):
+            if entry.lower() == filename.lower():
+                return os.path.join(BASE_DIR, entry)
+    return path
+
+
+def _root_image_response(filename: str):
+    path = _asset_path(filename)
     if not os.path.isfile(path):
         return HTMLResponse(f"<h3>{filename} not found on server.</h3>", status_code=404)
     # no-cache = browser must revalidate (cheap 304) so a replaced logo /
@@ -15950,7 +15961,7 @@ def _inline_own_report_images(html_text: str, base_url: str) -> str:
         for name in ("letterhead.png", "signature.png", "logo.png", "bg-lab.png"):
             url = f"{prefix}/{name}"
             if url in html_text:
-                fpath = os.path.join(BASE_DIR, name)
+                fpath = _asset_path(name)
                 if os.path.isfile(fpath):
                     with open(fpath, "rb") as fh:
                         data_uri = "data:image/png;base64," + base64.b64encode(fh.read()).decode("ascii")
