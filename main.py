@@ -811,6 +811,8 @@ DEFAULT_PRINT_SETTINGS = {
     "table_header_shift_y_mm": 0,
     "table_rows_shift_y_mm": 0,
     "show_patient_box": 1,
+    "printed_on_shift_x_mm": 0,
+    "sig_black": 0,
 }
 
 
@@ -840,7 +842,7 @@ def get_print_settings() -> dict:
                    report_shift_y_mm, report_shift_letterhead, barcode_width_px, barcode_height_px,
                    printed_on_shift_y_mm, show_mlt_signature_normal,
                    patient_box_shift_y_mm, test_title_shift_y_mm, table_header_shift_y_mm, table_rows_shift_y_mm,
-                   show_patient_box
+                   show_patient_box, printed_on_shift_x_mm, sig_black
             FROM system_print_settings WHERE id = 1
         """)
         row = cursor.fetchone()
@@ -878,11 +880,12 @@ _PS_NUM_SPEC = {
     "note_padding_px": (0, 20, "i"), "note_line_height": (1.0, 2.0, "f"), "note_table_cell_padding_px": (0, 10, "i"),
     "report_shift_y_mm": (-30, 30, "f1"), "barcode_width_px": (80, 600, "i"), "barcode_height_px": (8, 60, "i"),
     "printed_on_shift_y_mm": (-4, 40, "f1"),
+    "printed_on_shift_x_mm": (-150, 30, "f1"),
     "patient_box_shift_y_mm": (-30, 30, "f1"), "test_title_shift_y_mm": (-30, 30, "f1"),
     "table_header_shift_y_mm": (-30, 30, "f1"), "table_rows_shift_y_mm": (-30, 30, "f1"),
 }
 _PS_BOOL_KEYS = ("default_letterhead", "show_printed_on", "show_mlt_signature", "show_mlt_details", "note_show",
-                 "note_bold", "note_border", "show_mlt_signature_normal", "show_patient_box")
+                 "note_bold", "note_border", "sig_black", "show_mlt_signature_normal", "show_patient_box")
 _PS_TEXT_KEYS = {"mlt_name": 80, "mlt_designation": 220, "mlt_reg_no": 60}
 
 
@@ -2116,14 +2119,15 @@ def login_page(error: str = ""):
   body::before { content:''; position:fixed; inset:0; z-index:-1; opacity:0; transition:opacity .6s ease;
                  background:linear-gradient(135deg, var(--ov1), var(--ov2)), url('/bg-lab.png') center/cover no-repeat; }
   body.bg-on::before { opacity:1; }
-  .login-card { position:relative; width:100%; max-width:410px; background:#fff; border-radius:18px; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,.35); }
+  .login-card { position:relative; width:100%; max-width:460px; background:#fff; border-radius:18px; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,.35); }
   @keyframes cardIn { from { opacity:0; transform:translateY(14px) scale(.985); } to { opacity:1; transform:none; } }
   @media (prefers-reduced-motion:reduce) { .login-card { animation:none; } }
   .card-top { background:linear-gradient(90deg,var(--a1),var(--a2)); padding:18px 20px 14px; text-align:center; color:#fff; }
   /* Logo sits in a rounded white panel that sizes itself to the logo's own
      shape (wide, tall or square) - nothing is cropped by a circle any more. */
-  .logo-panel { display:flex; align-items:center; justify-content:center; width:100%; margin:0 auto 12px; padding:14px 18px; background:#fff; border-radius:16px; box-shadow:0 6px 18px rgba(0,0,0,.18), inset 0 0 0 1px rgba(15,59,143,.08); }
-  .login-logo { display:block; width:auto; height:auto; max-width:100%; max-height:165px; object-fit:contain; }
+  .logo-panel { display:flex; align-items:center; justify-content:center; width:100%; margin:0 auto 12px; padding:8px 8px; background:#fff; border-radius:16px; box-shadow:0 6px 18px rgba(0,0,0,.18), inset 0 0 0 1px rgba(15,59,143,.08); }
+  .login-logo { display:block; width:auto; height:auto; max-width:100%; max-height:260px; object-fit:contain; }
+  .login-logo { width:100%; }
   .card-top h2 { margin:0; font-size:17px; font-weight:800; letter-spacing:.5px; }
   .card-top p { margin:4px 0 0; font-size:12.5px; opacity:.9; }
   .card-body { padding:20px 24px 22px; }
@@ -2151,7 +2155,7 @@ def login_page(error: str = ""):
   .tagline .sv { color:#fecaca; animation:beat 1.6s ease-in-out infinite; }
   @keyframes beat { 0%,100% { transform:scale(1); } 50% { transform:scale(1.25); } }
   @media (prefers-reduced-motion:reduce) { .tagline .sv { animation:none; } }
-  @media (max-width:420px) { .card-body { padding:22px 18px 22px; } .logo-panel { padding:10px 12px; } .login-logo { max-height:120px; } }
+  @media (max-width:420px) { .card-body { padding:22px 18px 22px; } .logo-panel { padding:6px; } .login-logo { max-height:190px; } }
 </style>
 </head>
 <body>
@@ -3293,6 +3297,8 @@ def init_db():
         "ALTER TABLE system_print_settings ADD COLUMN table_header_shift_y_mm REAL DEFAULT 0",
         "ALTER TABLE system_print_settings ADD COLUMN table_rows_shift_y_mm REAL DEFAULT 0",
         "ALTER TABLE system_print_settings ADD COLUMN show_patient_box INTEGER DEFAULT 1",
+        "ALTER TABLE system_print_settings ADD COLUMN printed_on_shift_x_mm REAL DEFAULT 0",
+        "ALTER TABLE system_print_settings ADD COLUMN sig_black INTEGER DEFAULT 0",
     ):
         try:
             cursor.execute(_col_sql)
@@ -15906,7 +15912,7 @@ def _local_qr_data_uri(text: str):
 _SIG_DATA_URI_CACHE = {}
 
 
-def _signature_src(fallback_url: str) -> str:
+def _signature_src(fallback_url: str, black: bool = False) -> str:
     """signature.png as a data: URI (cached by file mtime), else fallback_url.
     The empty margins around the ink are trimmed and a plain white background
     is made transparent, so the signature size / position settings act on the
@@ -15917,7 +15923,7 @@ def _signature_src(fallback_url: str) -> str:
             return fallback_url
         mt = os.path.getmtime(fpath)
         hit = _SIG_DATA_URI_CACHE.get("v")
-        if hit and hit[0] == mt:
+        if hit and hit[0] == (mt, black):
             return hit[1]
         raw = None
         try:
@@ -15928,6 +15934,8 @@ def _signature_src(fallback_url: str) -> str:
             mn = ImageChops.darker(ImageChops.darker(r, g), b_)
             soft = mn.point(lambda v: 255 if v < 200 else (max(0, (235 - v) * 255 // 35) if v < 235 else 0))
             al = ImageChops.multiply(al, soft)
+            if black:
+                im = Image.new("RGBA", im.size, (0, 0, 0, 255))
             im.putalpha(al)
             box = al.point(lambda v: 255 if v > 24 else 0).getbbox()
             if box:
@@ -15944,7 +15952,7 @@ def _signature_src(fallback_url: str) -> str:
             with open(fpath, "rb") as fh:
                 raw = fh.read()
         uri = "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
-        _SIG_DATA_URI_CACHE["v"] = (mt, uri)
+        _SIG_DATA_URI_CACHE["v"] = ((mt, black), uri)
         return uri
     except Exception:
         return fallback_url
@@ -16933,7 +16941,8 @@ def _render_print_settings_page(s, success_banner):
          F("report_shift_y_mm", "Move Report Up / Down (mm)", "+ moves down, - moves up (report content only - letterhead stays fixed)", -30, 30, 0.5) +
          F("barcode_width_px", "Barcode Length (px)", "Longer = wider barcode", 80, 600, 5) +
          F("barcode_height_px", "Barcode Height (px)", "Lower = flatter barcode", 8, 60, 1) +
-         F("printed_on_shift_y_mm", "Move &ldquo;Printed on&rdquo; Up / Down (mm)", "+ moves up, - moves down (only the Printed on line, bottom-left of the page)", -4, 40, 0.5))
+         F("printed_on_shift_y_mm", "Move &ldquo;Printed on&rdquo; Up / Down (mm)", "+ moves up, - moves down (only the Printed on line, bottom-right of the page)", -4, 40, 0.5) +
+         F("printed_on_shift_x_mm", "Move &ldquo;Printed on&rdquo; Left / Right (mm)", "+ moves right, - moves left", -150, 30, 0.5))
     card("fa-arrows-up-down", "Section Position (Up / Down)", "Move each part of the report up or down on its own",
          F("patient_box_shift_y_mm", "Patient Box Up / Down (mm)", "+ moves down, - moves up (patient details box only)", -30, 30, 0.5) +
          F("test_title_shift_y_mm", "Test Category Name Up / Down (mm)", "+ moves down, - moves up. The category name AND everything below it (column headings, parameters, notes, footer) move together", -30, 30, 0.5) +
@@ -16968,7 +16977,8 @@ def _render_print_settings_page(s, success_banner):
          F("sig_margin_bottom_px", "Margin Bottom (px)", "Negative pulls the name closer", -50, 50, 1) +
          F("sig_margin_left_px", "Margin Left (px)", "+ right, - left", -400, 400, 1) +
          F("sig_margin_right_px", "Margin Right (px)", "Extra space on the right", -50, 50, 1) +
-         F("sig_img_height_px", "Image Height (px)", "Width follows automatically", 20, 1000, 1))
+         F("sig_img_height_px", "Image Height (px)", "Width follows automatically", 20, 1000, 1) +
+         _ps_toggle(s, "sig_black", "Black signature (off = original colour)", "fa-pen-nib"))
     card("fa-chart-simple", "FIA Graph Position", "HbA1c / FIA gauge box nudges",
          F("fia_margin_top_px", "Margin Top (px)", "+ down, - up", -50, 100, 1) +
          F("fia_margin_bottom_px", "Margin Bottom (px)", "Space below the graph", -50, 100, 1) +
@@ -17081,7 +17091,7 @@ _PS_PAGE_TEMPLATE = r"""<!DOCTYPE html>
 #sheet .sg{text-align:center;}
 #sheet .sgi{background:#dbeafe;border:1px dashed #3b82f6;margin:0 auto;font-size:7px;display:flex;align-items:center;justify-content:center;width:70px;}
 #sheet .fia{border:1px dashed #a855f7;color:#7e22ce;font-size:7px;text-align:center;padding:3px;margin-top:4px;}
-#sheet .po{position:absolute;left:30px;bottom:10px;text-align:left;font-weight:400;font-size:6px;}
+#sheet .po{position:absolute;right:30px;bottom:10px;text-align:right;font-weight:400;font-size:6px;}
 
 .bar{position:sticky;bottom:0;z-index:20;display:flex;justify-content:center;gap:12px;align-items:center;padding:10px;margin-top:12px;
  background:var(--c);border:1px solid var(--bd);border-radius:12px;box-shadow:0 -4px 14px rgba(13,71,161,.08);}
@@ -17184,7 +17194,7 @@ _PS_PAGE_TEMPLATE = r"""<!DOCTYPE html>
   var pf=num('patient_box_font_size_px')*K,pp=num('patient_box_padding_px')*K;
   var inn=sh.querySelector('.in'),side=num('page_side_margin_mm')*mm;
   var sy=num('report_shift_y_mm')*mm,lhEl=document.getElementById('pv_lh');
-  var po=document.getElementById('pv_po');po.style.left=(num('page_side_margin_mm')*mm)+'px';po.style.bottom=(Math.max(0.5,5+num('printed_on_shift_y_mm'))*mm)+'px';
+  var po=document.getElementById('pv_po');po.style.right=(Math.max(0,num('page_side_margin_mm')-num('printed_on_shift_x_mm'))*mm)+'px';po.style.bottom=(Math.max(0.5,5+num('printed_on_shift_y_mm'))*mm)+'px';
   inn.style.top=(76+sy)+'px';lhEl.style.top='0px';
   var bc=document.getElementById('pv_bc');bc.style.width=(num('barcode_width_px')*K)+'px';bc.style.height=(num('barcode_height_px')*K)+'px';
   inn.style.left=side+'px';inn.style.right=side+'px';
@@ -17342,6 +17352,8 @@ async def print_settings_save(request: Request):
     barcode_height_px = int(_clamp(form_data.get("barcode_height_px"), 8, 60, D["barcode_height_px"]))
     printed_on_shift_y_mm = round(_clamp(form_data.get("printed_on_shift_y_mm"), -4, 40, D["printed_on_shift_y_mm"]), 1)
     show_mlt_signature_normal = 1 if form_data.get("show_mlt_signature_normal") else 0
+    printed_on_shift_x_mm = round(_clamp(form_data.get("printed_on_shift_x_mm"), -150, 30, 0), 1)
+    sig_black = 1 if form_data.get("sig_black") else 0
     patient_box_shift_y_mm = round(_clamp(form_data.get("patient_box_shift_y_mm"), -30, 30, D["patient_box_shift_y_mm"]), 1)
     test_title_shift_y_mm = round(_clamp(form_data.get("test_title_shift_y_mm"), -30, 30, D["test_title_shift_y_mm"]), 1)
     table_header_shift_y_mm = round(_clamp(form_data.get("table_header_shift_y_mm"), -30, 30, D["table_header_shift_y_mm"]), 1)
@@ -17363,7 +17375,7 @@ async def print_settings_save(request: Request):
             note_show = ?, note_margin_top_px = ?, note_margin_bottom_px = ?, note_margin_left_px = ?, note_margin_right_px = ?,
             note_padding_px = ?, note_line_height = ?, note_text_align = ?, note_bold = ?, note_border = ?, note_table_cell_padding_px = ?,
             report_shift_y_mm = ?, report_shift_letterhead = ?, barcode_width_px = ?, barcode_height_px = ?,
-            printed_on_shift_y_mm = ?, show_mlt_signature_normal = ?,
+            printed_on_shift_y_mm = ?, show_mlt_signature_normal = ?, printed_on_shift_x_mm = ?, sig_black = ?,
             patient_box_shift_y_mm = ?, test_title_shift_y_mm = ?, table_header_shift_y_mm = ?, table_rows_shift_y_mm = ?, show_patient_box = ?,
             updated_at = ?
         WHERE id = 1
@@ -17378,7 +17390,7 @@ async def print_settings_save(request: Request):
           note_show, note_margin_top_px, note_margin_bottom_px, note_margin_left_px, note_margin_right_px,
           note_padding_px, note_line_height, note_text_align, note_bold, note_border, note_table_cell_padding_px,
           report_shift_y_mm, report_shift_letterhead, barcode_width_px, barcode_height_px,
-          printed_on_shift_y_mm, show_mlt_signature_normal,
+          printed_on_shift_y_mm, show_mlt_signature_normal, printed_on_shift_x_mm, sig_black,
           patient_box_shift_y_mm, test_title_shift_y_mm, table_header_shift_y_mm, table_rows_shift_y_mm,
           show_patient_box,
           now_colombo().isoformat(timespec="seconds")))
@@ -17410,7 +17422,7 @@ def print_settings_reset(request: Request):
             note_show = ?, note_margin_top_px = ?, note_margin_bottom_px = ?, note_margin_left_px = ?, note_margin_right_px = ?,
             note_padding_px = ?, note_line_height = ?, note_text_align = ?, note_bold = ?, note_border = ?, note_table_cell_padding_px = ?,
             report_shift_y_mm = ?, report_shift_letterhead = ?, barcode_width_px = ?, barcode_height_px = ?,
-            printed_on_shift_y_mm = ?, show_mlt_signature_normal = ?,
+            printed_on_shift_y_mm = ?, show_mlt_signature_normal = ?, printed_on_shift_x_mm = ?, sig_black = ?,
             patient_box_shift_y_mm = ?, test_title_shift_y_mm = ?, table_header_shift_y_mm = ?, table_rows_shift_y_mm = ?, show_patient_box = ?,
             updated_at = ?
         WHERE id = 1
@@ -17425,7 +17437,7 @@ def print_settings_reset(request: Request):
           d["note_show"], d["note_margin_top_px"], d["note_margin_bottom_px"], d["note_margin_left_px"], d["note_margin_right_px"],
           d["note_padding_px"], d["note_line_height"], d["note_text_align"], d["note_bold"], d["note_border"], d["note_table_cell_padding_px"],
           d["report_shift_y_mm"], d["report_shift_letterhead"], d["barcode_width_px"], d["barcode_height_px"],
-          d["printed_on_shift_y_mm"], d["show_mlt_signature_normal"],
+          d["printed_on_shift_y_mm"], d["show_mlt_signature_normal"], d["printed_on_shift_x_mm"], d["sig_black"],
           d["patient_box_shift_y_mm"], d["test_title_shift_y_mm"], d["table_header_shift_y_mm"], d["table_rows_shift_y_mm"],
           d["show_patient_box"],
           now_colombo().isoformat(timespec="seconds")))
@@ -18253,7 +18265,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
         # print, PDF, WhatsApp public link and JPG/PDF downloads, with or
         # without the letterhead. Falls back to the URL if the file is not
         # readable.
-        signature_img_url = _signature_src(signature_img_url)
+        signature_img_url = _signature_src(signature_img_url, bool(print_settings.get("sig_black")))
         if letterhead != 0:
             _mm = 0.2646
             _sig_bottom_mm = round(21.0 - float(print_settings.get("sig_margin_top_px", 0) or 0) * _mm, 2)
@@ -18692,6 +18704,10 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
         _side_mm = round(float(print_settings.get("page_side_margin_mm", 15) or 15), 2)
     except (TypeError, ValueError):
         _side_mm = 15.0
+    try:
+        _po_right_mm = round(max(0.0, _side_mm - float(print_settings.get("printed_on_shift_x_mm", 0) or 0)), 2)
+    except (TypeError, ValueError):
+        _po_right_mm = _side_mm
     _bc_w = int(print_settings.get("barcode_width_px", 220) or 220)
     _bc_h = int(print_settings.get("barcode_height_px", 20) or 20)
 
@@ -19019,14 +19035,14 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                 display: block;
             }}
 
-            /* "Printed on" now sits directly under the MLT/signature
-               block (not centered under the whole page), with a
-               one-line gap, and no divider line above it. */
-             .printed-on-line {{
-                margin-top: 14px;
-                text-align: center;
+            /* "Printed on" is pinned to the bottom-right corner of the page. */
+            .printed-on-line {{
+                position: absolute;
+                right: {_po_right_mm}mm;
+                bottom: {_po_bottom_mm}mm;
+                text-align: right;
                 font-size: 8.5px !important;
-                font-weight: 700;
+                font-weight: 400;
                 color: #000;
             }}
 
@@ -19063,7 +19079,6 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                 }}
                 .mobile-print .top-barcode-container {{ margin-bottom: 4px; }}
                 .mobile-print .patient-box {{ margin-bottom: 8px; }}
-                .mobile-print .printed-on-line {{ margin-top: 6px; }}
             }}
         </style>
     </head>
@@ -19180,10 +19195,10 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                     <div class="sig-wrapper-new">
                         <img src="{signature_img_url}" alt="MLT Signature" class="sig-img-new" style="{sig_img_inline_style}" onerror="this.style.display='none';">
                         {mlt_details_html}
-                        {"<div class=\"printed-on-line\">Printed on: " + printed_on + "</div>" if print_settings.get("show_printed_on", 1) else ""}
                     </div>
                 </div>
             </div>
+            {"<div class=\"printed-on-line\">Printed on: " + printed_on + "</div>" if print_settings.get("show_printed_on", 1) else ""}
         </div>
 
         <script>
