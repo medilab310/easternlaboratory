@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+python-multipart
+libsql
+segno
+qrcode[pil]
+pillow
