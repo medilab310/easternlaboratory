@@ -2112,7 +2112,7 @@ def login_page(error: str = ""):
   * { box-sizing: border-box; }
   .sv { width:1em; height:1em; flex:none; vertical-align:-.125em; }
   @keyframes spin { to { transform:rotate(360deg); } }
-  body { margin:0; min-height:100vh; display:flex; justify-content:center; align-items:center; padding:20px;
+  body { margin:0; min-height:100vh; display:flex; justify-content:center; align-items:center; padding:10px;
          font-family:'Segoe UI',system-ui,Roboto,sans-serif;
          background-image: linear-gradient(135deg, var(--a1) 0%, var(--bgc) 70%);
          background-color:var(--bgc);
@@ -2124,18 +2124,18 @@ def login_page(error: str = ""):
   .login-card { position:relative; width:100%; max-width:460px; background:#fff; border-radius:18px; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,.35); }
   @keyframes cardIn { from { opacity:0; transform:translateY(14px) scale(.985); } to { opacity:1; transform:none; } }
   @media (prefers-reduced-motion:reduce) { .login-card { animation:none; } }
-  .card-top { background:linear-gradient(90deg,var(--a1),var(--a2)); padding:18px 20px 14px; text-align:center; color:#fff; }
+  .card-top { background:linear-gradient(90deg,var(--a1),var(--a2)); padding:14px 20px 10px; text-align:center; color:#fff; }
   /* Logo sits in a rounded white panel that sizes itself to the logo's own
      shape (wide, tall or square) - nothing is cropped by a circle any more. */
-  .logo-panel { display:flex; align-items:center; justify-content:center; width:100%; margin:0 auto 12px; padding:0; height:280px; overflow:hidden; background:#fff; border-radius:16px; box-shadow:0 6px 18px rgba(0,0,0,.18), inset 0 0 0 1px rgba(15,59,143,.08); }
+  .logo-panel { display:flex; align-items:center; justify-content:center; width:100%; margin:0 auto 12px; padding:0; height:200px; overflow:hidden; background:#fff; border-radius:16px; box-shadow:0 6px 18px rgba(0,0,0,.18), inset 0 0 0 1px rgba(15,59,143,.08); }
   .login-logo { display:block; width:auto; height:auto; max-width:100%; max-height:260px; object-fit:contain; }
-  .login-logo { width:auto; max-width:none; max-height:none; flex:none; height:420px; aspect-ratio:auto; object-fit:contain; object-position:center; }
+  .login-logo { width:auto; max-width:none; max-height:none; flex:none; height:340px; aspect-ratio:auto; object-fit:contain; object-position:center; }
   .card-top h2 { margin:0; font-size:17px; font-weight:800; letter-spacing:.5px; }
   .card-top p { margin:4px 0 0; font-size:12.5px; opacity:.9; }
-  .card-body { padding:20px 24px 22px; }
+  .card-body { padding:14px 24px 16px; }
   .card-body h3 { margin:0 0 4px; color:#12296b; font-size:18px; }
   [data-theme="emerald"] .card-body h3 { color:#064e3b; }
-  .sub { margin:0 0 18px; color:#64748b; font-size:13px; }
+  .sub { margin:0 0 12px; color:#64748b; font-size:13px; }
   .err { display:flex; align-items:center; gap:8px; background:#fee2e2; color:#b91c1c; border:1px solid #fecaca; border-radius:10px; padding:10px 12px; font-size:13px; font-weight:600; margin-bottom:14px; }
   .field { margin-bottom:11px; }
   .field label { display:block; font-size:12px; font-weight:700; color:#475569; margin-bottom:6px; }
@@ -2151,13 +2151,13 @@ def login_page(error: str = ""):
   .btn-login:hover { filter:brightness(1.08); }
   .btn-login:disabled { opacity:.75; cursor:wait; }
   .caps { display:none; align-items:center; gap:6px; margin-top:6px; font-size:12px; font-weight:700; color:#b45309; }
-  .foot { text-align:center; margin-top:18px; }
+  .foot { text-align:center; margin-top:12px; }
   .tagline { display:inline-flex; align-items:center; gap:8px; padding:9px 18px; border-radius:99px; font-size:13.5px; font-weight:800; letter-spacing:.4px; color:#fff;
              background:linear-gradient(90deg,var(--a1),var(--a2)); box-shadow:0 5px 14px rgba(13,71,161,.3), inset 0 1px 0 rgba(255,255,255,.35); }
   .tagline .sv { color:#fecaca; animation:beat 1.6s ease-in-out infinite; }
   @keyframes beat { 0%,100% { transform:scale(1); } 50% { transform:scale(1.25); } }
   @media (prefers-reduced-motion:reduce) { .tagline .sv { animation:none; } }
-  @media (max-width:420px) { .card-body { padding:22px 18px 22px; } .logo-panel { padding:0; height:220px; } .login-logo { height:330px; } }
+  @media (max-width:420px) { .card-body { padding:22px 18px 22px; } .logo-panel { padding:0; height:170px; } .login-logo { height:280px; } }
 </style>
 </head>
 <body>
