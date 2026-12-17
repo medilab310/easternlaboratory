@@ -2121,15 +2121,15 @@ def login_page(error: str = ""):
   body::before { content:''; position:fixed; inset:0; z-index:-1; opacity:0; transition:opacity .6s ease;
                  background:linear-gradient(135deg, var(--ov1), var(--ov2)), url('/bg-lab.png') center/cover no-repeat; }
   body.bg-on::before { opacity:1; }
-  .login-card { position:relative; width:100%; max-width:460px; background:#fff; border-radius:18px; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,.35); }
+  .login-card { position:relative; width:100%; max-width:420px; background:#fff; border-radius:18px; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,.35); }
   @keyframes cardIn { from { opacity:0; transform:translateY(14px) scale(.985); } to { opacity:1; transform:none; } }
   @media (prefers-reduced-motion:reduce) { .login-card { animation:none; } }
   .card-top { background:linear-gradient(90deg,var(--a1),var(--a2)); padding:14px 20px 10px; text-align:center; color:#fff; }
   /* Logo sits in a rounded white panel that sizes itself to the logo's own
      shape (wide, tall or square) - nothing is cropped by a circle any more. */
-  .logo-panel { display:flex; align-items:center; justify-content:center; width:100%; margin:0 auto 12px; padding:0; height:200px; overflow:hidden; background:#fff; border-radius:16px; box-shadow:0 6px 18px rgba(0,0,0,.18), inset 0 0 0 1px rgba(15,59,143,.08); }
+  .logo-panel { display:flex; align-items:center; justify-content:center; width:100%; margin:0 auto 12px; padding:0; height:230px; overflow:hidden; background:#fff; border-radius:16px; box-shadow:0 6px 18px rgba(0,0,0,.18), inset 0 0 0 1px rgba(15,59,143,.08); }
   .login-logo { display:block; width:auto; height:auto; max-width:100%; max-height:260px; object-fit:contain; }
-  .login-logo { width:auto; max-width:none; max-height:none; flex:none; height:340px; aspect-ratio:auto; object-fit:contain; object-position:center; }
+  .login-logo { width:auto; max-width:none; max-height:none; flex:none; height:390px; aspect-ratio:auto; object-fit:contain; object-position:center; }
   .card-top h2 { margin:0; font-size:17px; font-weight:800; letter-spacing:.5px; }
   .card-top p { margin:4px 0 0; font-size:12.5px; opacity:.9; }
   .card-body { padding:14px 24px 16px; }
