@@ -2127,9 +2127,9 @@ def login_page(error: str = ""):
   .card-top { background:linear-gradient(90deg,var(--a1),var(--a2)); padding:18px 20px 14px; text-align:center; color:#fff; }
   /* Logo sits in a rounded white panel that sizes itself to the logo's own
      shape (wide, tall or square) - nothing is cropped by a circle any more. */
-  .logo-panel { display:flex; align-items:center; justify-content:center; width:100%; margin:0 auto 12px; padding:8px 8px; background:#fff; border-radius:16px; box-shadow:0 6px 18px rgba(0,0,0,.18), inset 0 0 0 1px rgba(15,59,143,.08); }
+  .logo-panel { display:flex; align-items:center; justify-content:center; width:100%; margin:0 auto 12px; padding:3px 6px; background:#fff; border-radius:16px; box-shadow:0 6px 18px rgba(0,0,0,.18), inset 0 0 0 1px rgba(15,59,143,.08); }
   .login-logo { display:block; width:auto; height:auto; max-width:100%; max-height:260px; object-fit:contain; }
-  .login-logo { width:100%; height:auto; aspect-ratio:3.4 / 1; object-fit:cover; object-position:center; }
+  .login-logo { width:100%; height:auto; aspect-ratio:4.1 / 1; object-fit:cover; object-position:center; }
   .card-top h2 { margin:0; font-size:17px; font-weight:800; letter-spacing:.5px; }
   .card-top p { margin:4px 0 0; font-size:12.5px; opacity:.9; }
   .card-body { padding:20px 24px 22px; }
@@ -2157,7 +2157,7 @@ def login_page(error: str = ""):
   .tagline .sv { color:#fecaca; animation:beat 1.6s ease-in-out infinite; }
   @keyframes beat { 0%,100% { transform:scale(1); } 50% { transform:scale(1.25); } }
   @media (prefers-reduced-motion:reduce) { .tagline .sv { animation:none; } }
-  @media (max-width:420px) { .card-body { padding:22px 18px 22px; } .logo-panel { padding:6px; } .login-logo { max-height:190px; } }
+  @media (max-width:420px) { .card-body { padding:22px 18px 22px; } .logo-panel { padding:3px 4px; } .login-logo { max-height:190px; } }
 </style>
 </head>
 <body>
@@ -16199,7 +16199,7 @@ function prDl(a, localFn){
     return r.blob().then(function(b){ prSave(b, m ? m[1] : 'Report.pdf'); done(); });
   }).catch(function(){
     done();
-    if (localFn) { localFn(); }
+    if (localFn) { localFn(a); }
     else { window.location.href = a.getAttribute('data-fallback') || a.getAttribute('href'); }
   });
   return false;
@@ -16267,7 +16267,7 @@ def public_report_bundle(bundle_token: str, request: Request):
             f'''<section class="rep">
             <div class="rep-head">{html.escape(tname)}</div>
             <div class="rep-box"><iframe class="rep-frame" src="/public-report/{st}?embed=1" title="{html.escape(tname, quote=True)}" scrolling="no" loading="eager"></iframe></div>
-            <div class="rep-dl"><a href="/public-report/{st}/download" download data-fallback="/public-report/{st}?autodl=1" onclick="return prDl(this)">&#128196; Download PDF &ndash; {html.escape(tname)}</a></div>
+            <div class="rep-dl"><a href="/public-report/{st}/download" download data-fallback="/public-report/{st}?autodl=1" data-name="{html.escape(re.sub(r'[^A-Za-z0-9_-]+', '_', tname).strip('_') or 'Report', quote=True)}" onclick="return prDl(this, prLocalFromFrame)">&#128196; Download PDF &ndash; {html.escape(tname)}</a></div>
             </section>'''
         )
     if not cards:
@@ -16297,7 +16297,19 @@ body{{font-family:Arial,sans-serif;background:#e9eef7;color:#1b2559;margin:0;pad
 {''.join(cards)}
 </div>
 {_PUBLIC_DL_JS}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 <script>
+function prLocalFromFrame(a){{
+  try{{
+    var sec=a.closest('.rep'), f=sec&&sec.querySelector('.rep-frame');
+    var d=f&&f.contentDocument, el=d&&(d.querySelector('.report-page')||d.body);
+    if(!el){{ window.location.href=a.getAttribute('data-fallback'); return; }}
+    html2pdf().set({{margin:0,filename:'Report_'+(a.getAttribute('data-name')||'Report')+'.pdf',
+      image:{{type:'jpeg',quality:0.98}},html2canvas:{{scale:2,useCORS:true}},
+      jsPDF:{{unit:'mm',format:'a4',orientation:'portrait'}}}}).from(el).save();
+  }}catch(e){{ window.location.href=a.getAttribute('data-fallback'); }}
+}}
 var W=794;
 function fit(f){{try{{var d=f.contentDocument;if(!d)return;var box=f.parentNode;
 var sc=Math.min(1,box.clientWidth/W);
