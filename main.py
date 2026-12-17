@@ -813,6 +813,7 @@ DEFAULT_PRINT_SETTINGS = {
     "show_patient_box": 1,
     "printed_on_shift_x_mm": 0,
     "sig_black": 0,
+    "printed_on_font_size_px": 10,
 }
 
 
@@ -842,7 +843,7 @@ def get_print_settings() -> dict:
                    report_shift_y_mm, report_shift_letterhead, barcode_width_px, barcode_height_px,
                    printed_on_shift_y_mm, show_mlt_signature_normal,
                    patient_box_shift_y_mm, test_title_shift_y_mm, table_header_shift_y_mm, table_rows_shift_y_mm,
-                   show_patient_box, printed_on_shift_x_mm, sig_black
+                   show_patient_box, printed_on_shift_x_mm, sig_black, printed_on_font_size_px
             FROM system_print_settings WHERE id = 1
         """)
         row = cursor.fetchone()
@@ -881,6 +882,7 @@ _PS_NUM_SPEC = {
     "report_shift_y_mm": (-30, 30, "f1"), "barcode_width_px": (80, 600, "i"), "barcode_height_px": (8, 60, "i"),
     "printed_on_shift_y_mm": (-4, 40, "f1"),
     "printed_on_shift_x_mm": (-150, 30, "f1"),
+    "printed_on_font_size_px": (6, 20, "f1"),
     "patient_box_shift_y_mm": (-30, 30, "f1"), "test_title_shift_y_mm": (-30, 30, "f1"),
     "table_header_shift_y_mm": (-30, 30, "f1"), "table_rows_shift_y_mm": (-30, 30, "f1"),
 }
@@ -2127,7 +2129,7 @@ def login_page(error: str = ""):
      shape (wide, tall or square) - nothing is cropped by a circle any more. */
   .logo-panel { display:flex; align-items:center; justify-content:center; width:100%; margin:0 auto 12px; padding:8px 8px; background:#fff; border-radius:16px; box-shadow:0 6px 18px rgba(0,0,0,.18), inset 0 0 0 1px rgba(15,59,143,.08); }
   .login-logo { display:block; width:auto; height:auto; max-width:100%; max-height:260px; object-fit:contain; }
-  .login-logo { width:100%; }
+  .login-logo { width:100%; height:auto; aspect-ratio:3.4 / 1; object-fit:cover; object-position:center; }
   .card-top h2 { margin:0; font-size:17px; font-weight:800; letter-spacing:.5px; }
   .card-top p { margin:4px 0 0; font-size:12.5px; opacity:.9; }
   .card-body { padding:20px 24px 22px; }
@@ -3299,6 +3301,7 @@ def init_db():
         "ALTER TABLE system_print_settings ADD COLUMN show_patient_box INTEGER DEFAULT 1",
         "ALTER TABLE system_print_settings ADD COLUMN printed_on_shift_x_mm REAL DEFAULT 0",
         "ALTER TABLE system_print_settings ADD COLUMN sig_black INTEGER DEFAULT 0",
+        "ALTER TABLE system_print_settings ADD COLUMN printed_on_font_size_px REAL DEFAULT 10",
     ):
         try:
             cursor.execute(_col_sql)
@@ -16942,7 +16945,8 @@ def _render_print_settings_page(s, success_banner):
          F("barcode_width_px", "Barcode Length (px)", "Longer = wider barcode", 80, 600, 5) +
          F("barcode_height_px", "Barcode Height (px)", "Lower = flatter barcode", 8, 60, 1) +
          F("printed_on_shift_y_mm", "Move &ldquo;Printed on&rdquo; Up / Down (mm)", "+ moves up, - moves down (only the Printed on line, bottom-right of the page)", -4, 40, 0.5) +
-         F("printed_on_shift_x_mm", "Move &ldquo;Printed on&rdquo; Left / Right (mm)", "+ moves right, - moves left", -150, 30, 0.5))
+         F("printed_on_shift_x_mm", "Move &ldquo;Printed on&rdquo; Left / Right (mm)", "+ moves right, - moves left", -150, 30, 0.5) +
+         F("printed_on_font_size_px", "&ldquo;Printed on&rdquo; Font Size (px)", "Bigger number = bigger text", 6, 20, 0.5))
     card("fa-arrows-up-down", "Section Position (Up / Down)", "Move each part of the report up or down on its own",
          F("patient_box_shift_y_mm", "Patient Box Up / Down (mm)", "+ moves down, - moves up (patient details box only)", -30, 30, 0.5) +
          F("test_title_shift_y_mm", "Test Category Name Up / Down (mm)", "+ moves down, - moves up. The category name AND everything below it (column headings, parameters, notes, footer) move together", -30, 30, 0.5) +
@@ -17226,7 +17230,7 @@ _PS_PAGE_TEMPLATE = r"""<!DOCTYPE html>
   [].forEach.call(ntb.querySelectorAll('td'),function(c){c.style.padding=(num('note_table_cell_padding_px')*K)+'px 3px';});
   var fia=document.getElementById('pv_fia');
   fia.style.margin=(4+num('fia_margin_top_px')*K)+'px '+(num('fia_margin_right_px')*K)+'px '+(num('fia_margin_bottom_px')*K)+'px '+(num('fia_margin_left_px')*K)+'px';
-  var po=document.getElementById('pv_po');po.style.display=on('show_printed_on')?'block':'none';po.style.fontSize=(8.5*K)+'px';
+  var po=document.getElementById('pv_po');po.style.display=on('show_printed_on')?'block':'none';po.style.fontSize=(num('printed_on_font_size_px')*K)+'px';
  }
  function mark(){
   [].forEach.call(form.querySelectorAll('[data-ps]'),function(i){
@@ -17354,6 +17358,7 @@ async def print_settings_save(request: Request):
     show_mlt_signature_normal = 1 if form_data.get("show_mlt_signature_normal") else 0
     printed_on_shift_x_mm = round(_clamp(form_data.get("printed_on_shift_x_mm"), -150, 30, 0), 1)
     sig_black = 1 if form_data.get("sig_black") else 0
+    printed_on_font_size_px = round(_clamp(form_data.get("printed_on_font_size_px"), 6, 20, 10), 1)
     patient_box_shift_y_mm = round(_clamp(form_data.get("patient_box_shift_y_mm"), -30, 30, D["patient_box_shift_y_mm"]), 1)
     test_title_shift_y_mm = round(_clamp(form_data.get("test_title_shift_y_mm"), -30, 30, D["test_title_shift_y_mm"]), 1)
     table_header_shift_y_mm = round(_clamp(form_data.get("table_header_shift_y_mm"), -30, 30, D["table_header_shift_y_mm"]), 1)
@@ -17375,7 +17380,7 @@ async def print_settings_save(request: Request):
             note_show = ?, note_margin_top_px = ?, note_margin_bottom_px = ?, note_margin_left_px = ?, note_margin_right_px = ?,
             note_padding_px = ?, note_line_height = ?, note_text_align = ?, note_bold = ?, note_border = ?, note_table_cell_padding_px = ?,
             report_shift_y_mm = ?, report_shift_letterhead = ?, barcode_width_px = ?, barcode_height_px = ?,
-            printed_on_shift_y_mm = ?, show_mlt_signature_normal = ?, printed_on_shift_x_mm = ?, sig_black = ?,
+            printed_on_shift_y_mm = ?, show_mlt_signature_normal = ?, printed_on_shift_x_mm = ?, sig_black = ?, printed_on_font_size_px = ?,
             patient_box_shift_y_mm = ?, test_title_shift_y_mm = ?, table_header_shift_y_mm = ?, table_rows_shift_y_mm = ?, show_patient_box = ?,
             updated_at = ?
         WHERE id = 1
@@ -17390,7 +17395,7 @@ async def print_settings_save(request: Request):
           note_show, note_margin_top_px, note_margin_bottom_px, note_margin_left_px, note_margin_right_px,
           note_padding_px, note_line_height, note_text_align, note_bold, note_border, note_table_cell_padding_px,
           report_shift_y_mm, report_shift_letterhead, barcode_width_px, barcode_height_px,
-          printed_on_shift_y_mm, show_mlt_signature_normal, printed_on_shift_x_mm, sig_black,
+          printed_on_shift_y_mm, show_mlt_signature_normal, printed_on_shift_x_mm, sig_black, printed_on_font_size_px,
           patient_box_shift_y_mm, test_title_shift_y_mm, table_header_shift_y_mm, table_rows_shift_y_mm,
           show_patient_box,
           now_colombo().isoformat(timespec="seconds")))
@@ -17422,7 +17427,7 @@ def print_settings_reset(request: Request):
             note_show = ?, note_margin_top_px = ?, note_margin_bottom_px = ?, note_margin_left_px = ?, note_margin_right_px = ?,
             note_padding_px = ?, note_line_height = ?, note_text_align = ?, note_bold = ?, note_border = ?, note_table_cell_padding_px = ?,
             report_shift_y_mm = ?, report_shift_letterhead = ?, barcode_width_px = ?, barcode_height_px = ?,
-            printed_on_shift_y_mm = ?, show_mlt_signature_normal = ?, printed_on_shift_x_mm = ?, sig_black = ?,
+            printed_on_shift_y_mm = ?, show_mlt_signature_normal = ?, printed_on_shift_x_mm = ?, sig_black = ?, printed_on_font_size_px = ?,
             patient_box_shift_y_mm = ?, test_title_shift_y_mm = ?, table_header_shift_y_mm = ?, table_rows_shift_y_mm = ?, show_patient_box = ?,
             updated_at = ?
         WHERE id = 1
@@ -17437,7 +17442,7 @@ def print_settings_reset(request: Request):
           d["note_show"], d["note_margin_top_px"], d["note_margin_bottom_px"], d["note_margin_left_px"], d["note_margin_right_px"],
           d["note_padding_px"], d["note_line_height"], d["note_text_align"], d["note_bold"], d["note_border"], d["note_table_cell_padding_px"],
           d["report_shift_y_mm"], d["report_shift_letterhead"], d["barcode_width_px"], d["barcode_height_px"],
-          d["printed_on_shift_y_mm"], d["show_mlt_signature_normal"], d["printed_on_shift_x_mm"], d["sig_black"],
+          d["printed_on_shift_y_mm"], d["show_mlt_signature_normal"], d["printed_on_shift_x_mm"], d["sig_black"], d["printed_on_font_size_px"],
           d["patient_box_shift_y_mm"], d["test_title_shift_y_mm"], d["table_header_shift_y_mm"], d["table_rows_shift_y_mm"],
           d["show_patient_box"],
           now_colombo().isoformat(timespec="seconds")))
@@ -18708,6 +18713,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
         _po_right_mm = round(max(0.0, _side_mm - float(print_settings.get("printed_on_shift_x_mm", 0) or 0)), 2)
     except (TypeError, ValueError):
         _po_right_mm = _side_mm
+    _po_font_px = float(print_settings.get("printed_on_font_size_px", 10) or 10)
     _bc_w = int(print_settings.get("barcode_width_px", 220) or 220)
     _bc_h = int(print_settings.get("barcode_height_px", 20) or 20)
 
@@ -19041,7 +19047,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                 right: {_po_right_mm}mm;
                 bottom: {_po_bottom_mm}mm;
                 text-align: right;
-                font-size: 8.5px !important;
+                font-size: {_po_font_px}px !important;
                 font-weight: 400;
                 color: #000;
             }}
