@@ -5692,7 +5692,7 @@ def _render_test_count_page(request: Request):
     where = "WHERE (p.is_cancelled IS NULL OR p.is_cancelled = 0)"
     params = []
     if start_date and end_date:
-        where += " AND date(p.created_at) BETWEEN ? AND ?"
+        where += " AND substr(p.created_at, 1, 10) BETWEEN ? AND ?"
         params += [start_date, end_date]
     if doctor != "all":
         where += " AND p.doctor = ?"
@@ -6022,7 +6022,7 @@ def reports_page(request: Request, start_date: str = "", end_date: str = "", rep
         # Keep the cancellation exclusion even when a date range is applied -
         # previously this replaced the filter entirely, letting cancelled
         # bills leak back into date-filtered revenue/patient counts.
-        date_filter_sql = "date(created_at) BETWEEN ? AND ? AND (is_cancelled IS NULL OR is_cancelled = 0)"
+        date_filter_sql = "substr(created_at, 1, 10) BETWEEN ? AND ? AND (is_cancelled IS NULL OR is_cancelled = 0)"
         params = [start_date, end_date]
 
     try:
@@ -6829,7 +6829,7 @@ def patients_dashboard(
         # Same rule as the dashboard "Pending Reports" count.
         where_sql += " AND id IN (SELECT patient_id FROM patient_assigned_tests WHERE saved_at IS NULL)"
     elif not is_all:
-        where_sql += " AND DATE(created_at) = ?"
+        where_sql += " AND substr(created_at, 1, 10) = ?"
         where_params.append(today.strftime("%Y-%m-%d"))
 
     center_expr = "COALESCE(NULLIF(center, ''), collecting_center, '')"
@@ -6856,11 +6856,11 @@ def patients_dashboard(
             where_params.extend([search_term, search_term] + ([_pp] if _pp else []))
 
     if start_date and start_date.strip():
-        where_sql += " AND DATE(created_at) >= ?"
+        where_sql += " AND substr(created_at, 1, 10) >= ?"
         where_params.append(start_date.strip())
 
     if end_date and end_date.strip():
-        where_sql += " AND DATE(created_at) <= ?"
+        where_sql += " AND substr(created_at, 1, 10) <= ?"
         where_params.append(end_date.strip())
 
     # 1. Total matching patients (for the pager) - a single lightweight
@@ -19590,7 +19590,7 @@ def sales_analytics_page(
     common_where_params = []
 
     if start_date and end_date:
-        common_where_sql += " AND date(p.created_at) BETWEEN ? AND ?"
+        common_where_sql += " AND substr(p.created_at, 1, 10) BETWEEN ? AND ?"
         common_where_params.extend([start_date, end_date])
 
     if doctor and doctor != "all":
