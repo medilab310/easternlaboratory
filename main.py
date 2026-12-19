@@ -18429,6 +18429,10 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
 
     _pf_rr = _prefetch_ref_ranges(cursor, [dict(_pp).get("id") for _pp in params]) if params else None
     _pf_pr = _prefetch_param_results(cursor, patient_id, test_id) if params else None
+    # Position in rows_html right after an existing "ABSOLUTE DIFFERENTIAL
+    # COUNT" heading row (if the test defines one), so the auto-calculated
+    # absolute counts can be placed directly beneath it.
+    abs_heading_pos = None
     if params:
         for p in params:
             d=dict(p); p_id=d.get("id")
@@ -18521,6 +18525,8 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                     f'<td style="width:{col_widths[idx]:.2f}%;padding:var(--dynamic-row-padding) 7px;border-bottom:none;text-align:{cell_align};font-weight:{cell_weight};color:{cell_color};line-height:var(--dynamic-line-height);">{_shift_cell(cell_value)}</td>'
                 )
             rows_html += "<tr>" + "".join(row_cells) + "</tr>"
+            if abs_heading_pos is None and "absolute differential" in p_name_lower:
+                abs_heading_pos = len(rows_html)
     elif main_result_val:
         flag,is_abnormal=evaluate_result_flag(main_result_val,"")
         fia_result_value = _try_float(main_result_val)
@@ -18581,13 +18587,19 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
         # same column widths/alignment as every other row, plain black
         # bold text (matching the existing "DIFFERENTIAL COUNT" heading
         # row style above), no separate table, no colored accent border.
-        diff_section_html = _abs_diff_row([
-            ("ABSOLUTE DIFFERENTIAL COUNT", align_inv, "bold", "#000"),
-            ("-", align_res, "normal", "#000"),
-            ("", align_flag, "normal", "#000"),
-            ("", align_unit, "normal", "#333"),
-            ("", align_ref, "normal", "#333"),
-        ])
+        # If the test already has its own "ABSOLUTE DIFFERENTIAL COUNT"
+        # heading row, reuse it (rows go right beneath it); otherwise add
+        # our own heading and append everything at the end as before.
+        if abs_heading_pos is None:
+            diff_section_html = _abs_diff_row([
+                ("ABSOLUTE DIFFERENTIAL COUNT", align_inv, "bold", "#000"),
+                ("-", align_res, "normal", "#000"),
+                ("", align_flag, "normal", "#000"),
+                ("", align_unit, "normal", "#333"),
+                ("", align_ref, "normal", "#333"),
+            ])
+        else:
+            diff_section_html = ""
 
         # Fixed clinical order, regardless of the order parameters happen
         # to be entered/displayed in above.
@@ -18607,7 +18619,10 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
         # Append directly into the main results table body, so these rows
         # share its exact column widths/alignment/borders instead of a
         # separate standalone table.
-        rows_html += diff_section_html
+        if abs_heading_pos is not None:
+            rows_html = rows_html[:abs_heading_pos] + diff_section_html + rows_html[abs_heading_pos:]
+        else:
+            rows_html += diff_section_html
 
     # Optional FIA graph is test-configurable, never hardcoded to HbA1c.
     # It renders INLINE, beside the results table itself (not as a
