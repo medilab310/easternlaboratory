@@ -10387,6 +10387,7 @@ def seed_standard_tests_and_parameters():
         _ensure_column(cursor, "test_parameters", "is_calculated", "is_calculated INTEGER DEFAULT 0")
         _ensure_column(cursor, "test_parameters", "calculation_key", "calculation_key TEXT")
         _ensure_column(cursor, "test_parameters", "is_bold", "is_bold INTEGER DEFAULT 0")
+        _ensure_column(cursor, "test_parameters", "is_header", "is_header INTEGER DEFAULT 0")
 
         standards = [
             {
@@ -10818,10 +10819,38 @@ def load_standard_templates():
 # -----------------------------
 # 4.1 MANAGE PARAMETERS WITH INPUT TYPE
 # -----------------------------
+_IS_HEADER_COL_READY = False
+
+def ensure_is_header_column(cursor, conn=None):
+    """test_parameters.is_header = 1 -> 'Heading only' row: printed on the
+    report (bold, no result) but hidden from Result Entry. Runs once per
+    process; harmless if the column already exists."""
+    global _IS_HEADER_COL_READY
+    if _IS_HEADER_COL_READY:
+        return
+    try:
+        cursor.execute("ALTER TABLE test_parameters ADD COLUMN is_header INTEGER DEFAULT 0")
+        if conn is not None:
+            conn.commit()
+    except Exception:
+        pass
+    _IS_HEADER_COL_READY = True
+
+
+def get_header_param_ids(cursor, test_id):
+    """Set of parameter ids of this test that are 'Heading only' rows."""
+    try:
+        cursor.execute("SELECT id FROM test_parameters WHERE test_id = ? AND COALESCE(is_header, 0) = 1", (test_id,))
+        return {int(r[0]) for r in cursor.fetchall()}
+    except Exception:
+        return set()
+
+
 @app.get("/manage-tests/{test_id}", response_class=HTMLResponse)
 def manage_test_parameters(test_id: int):
     conn = get_db_connection()
     cursor = conn.cursor()
+    ensure_is_header_column(cursor, conn)
 
     # NOTE: default_result / input_type / is_bold used to be ALTER TABLE'd
     # into existence on every single page view here (3 extra Turso round
@@ -10836,14 +10865,16 @@ def manage_test_parameters(test_id: int):
         return HTMLResponse("Test Not Found", status_code=404)
     test_name = test[0]
 
-    cursor.execute("SELECT id, param_name, unit, ref_range, display_order, default_result, input_type, COALESCE(is_bold, 0) FROM test_parameters WHERE test_id = ? ORDER BY display_order ASC, id ASC", (test_id,))
+    cursor.execute("SELECT id, param_name, unit, ref_range, display_order, default_result, input_type, COALESCE(is_bold, 0), COALESCE(is_header, 0) FROM test_parameters WHERE test_id = ? ORDER BY display_order ASC, id ASC", (test_id,))
     params = cursor.fetchall()
     conn.close()
 
     param_rows = ""
-    for p_id, p_name, unit, ref_range, d_order, def_res, inp_type, is_bold in params:
+    for p_id, p_name, unit, ref_range, d_order, def_res, inp_type, is_bold, is_header in params:
         clean_ref = clean_display_range(ref_range, unit)
         bold_checked = "checked" if int(is_bold or 0) else ""
+        header_checked = "checked" if int(is_header or 0) else ""
+        header_badge = " <span style='background:#dbeafe; color:#1d4ed8; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:700;'>REPORT ONLY</span>" if int(is_header or 0) else ""
         type_badge = "<span style='background:#e2e8f0; color:#333; padding:2px 6px; border-radius:4px; font-size:11px;'>Numeric</span>" if inp_type == 'numeric' else "<span style='background:#fef3c7; color:#d97706; padding:2px 6px; border-radius:4px; font-size:11px;'>Text/Dropdown</span>"
         
         param_rows += f"""
@@ -10851,11 +10882,16 @@ def manage_test_parameters(test_id: int):
             <td style="padding:12px; border-bottom: 1px solid #eee; text-align:center;">
                 <input type="number" name="order_{p_id}" value="{d_order}" style="width:60px; padding:5px; text-align:center; border:1px solid #ccc; border-radius:4px;">
             </td>
-            <td style="padding:12px; border-bottom: 1px solid #eee; font-weight: 600;">{p_name} <br>{type_badge}</td>
+            <td style="padding:12px; border-bottom: 1px solid #eee; font-weight: 600;">{p_name} <br>{type_badge}{header_badge}</td>
             <td style="padding:12px; border-bottom: 1px solid #eee; text-align:center; white-space:nowrap;">
                 <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-size:12px; font-weight:700; color:#334155;">
                     <input type="checkbox" name="bold_{p_id}" value="1" {bold_checked} style="width:16px; height:16px; accent-color:#0f4c81;">
                     Bold in Report
+                </label>
+                <br>
+                <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-size:12px; font-weight:700; color:#1d4ed8; margin-top:6px;" title="Printed on the report only. Hidden when entering results.">
+                    <input type="checkbox" name="header_{p_id}" value="1" {header_checked} style="width:16px; height:16px; accent-color:#1d4ed8;">
+                    Hide in Result Entry
                 </label>
             </td>
             <td style="padding:12px; border-bottom: 1px solid #eee; color: #555;">{unit or ""}</td>
@@ -10895,7 +10931,7 @@ def manage_test_parameters(test_id: int):
                     <tr style="background:#0f4c81; color: white; text-align:left;">
                         <th style="padding:12px; width:70px; text-align:center;">Order</th>
                         <th style="padding:12px;">Parameter Name / Type</th>
-                        <th style="padding:12px; width:130px; text-align:center;">Report Style</th>
+                        <th style="padding:12px; width:150px; text-align:center;">Report Style</th>
                         <th style="padding:12px; width:120px;">Unit</th>
                         <th style="padding:12px; width:200px;">Default Ref Range</th>
                         <th style="padding:12px; width:150px;">Default Result</th>
@@ -10905,7 +10941,7 @@ def manage_test_parameters(test_id: int):
                 </table>
                 <div style="text-align:left; margin-top:10px;">
                     <button type="submit" style="background:#34495e; color:white; border:none; padding:10px 15px; border-radius:6px; font-weight:bold; cursor:pointer;">💾 Save Parameter Order</button>
-                    <span style="font-size:12px; color:#666; margin-left:10px;">(Change numbers and click Save to reorder)</span>
+                    <span style="font-size:12px; color:#666; margin-left:10px;">(Change numbers / tick Bold or Hide in Result Entry, then click Save)</span>
                 </div>
             </form>
 
@@ -10928,6 +10964,10 @@ def manage_test_parameters(test_id: int):
                             <input type="checkbox" name="is_bold" value="1" style="width:16px; height:16px; accent-color:#0f4c81;">
                             Bold in Report
                         </label>
+                        <label style="display:flex; align-items:center; gap:8px; min-height:40px; padding:0 12px; border:1px solid #93c5fd; border-radius:6px; background:#eff6ff; font-weight:700; color:#1d4ed8; cursor:pointer;" title="Hidden when entering results, but still printed on the report.">
+                            <input type="checkbox" name="is_header" value="1" style="width:16px; height:16px; accent-color:#1d4ed8;">
+                            Hide in Result Entry (Report only)
+                        </label>
                         <button type="submit" style="background:#27ae60; color:white; border:none; padding:10px 20px; border-radius:6px; font-weight:bold; cursor:pointer; flex:1;">Add Parameter</button>
                     </div>
                 </form>
@@ -10945,10 +10985,12 @@ def add_parameter(
     ref_range: str = Form(""),
     default_result: str = Form(""),
     input_type: str = Form("numeric"),
-    is_bold: int = Form(0)
+    is_bold: int = Form(0),
+    is_header: int = Form(0)
 ):
     conn = get_db_connection()
     cursor = conn.cursor()
+    ensure_is_header_column(cursor, conn)
     
     try:
         cursor.execute("ALTER TABLE test_parameters ADD COLUMN default_result TEXT")
@@ -10963,8 +11005,8 @@ def add_parameter(
     next_order = (max_order + 1) if max_order is not None else 1
 
     cursor.execute(
-        "INSERT INTO test_parameters (test_id, param_name, unit, ref_range, display_order, default_result, input_type, is_bold) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (test_id, param_name, unit, ref_range, next_order, default_result, input_type, 1 if is_bold else 0)
+        "INSERT INTO test_parameters (test_id, param_name, unit, ref_range, display_order, default_result, input_type, is_bold, is_header) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (test_id, param_name, unit, ref_range, next_order, default_result, input_type, 1 if is_bold else 0, 1 if is_header else 0)
     )
     conn.commit()
     conn.close()
@@ -10977,12 +11019,13 @@ def add_parameter(
 def edit_parameter_page(param_id: int):
     conn = get_db_connection()
     cursor = conn.cursor()
+    ensure_is_header_column(cursor, conn)
     try:
         cursor.execute("ALTER TABLE test_parameters ADD COLUMN is_bold INTEGER DEFAULT 0")
         conn.commit()
     except sqlite3.OperationalError:
         pass
-    cursor.execute("SELECT id, test_id, param_name, unit, ref_range, default_result, input_type, COALESCE(is_bold, 0) FROM test_parameters WHERE id = ?", (param_id,))
+    cursor.execute("SELECT id, test_id, param_name, unit, ref_range, default_result, input_type, COALESCE(is_bold, 0), COALESCE(is_header, 0) FROM test_parameters WHERE id = ?", (param_id,))
     param = cursor.fetchone()
     conn.close()
 
@@ -11041,6 +11084,12 @@ def edit_parameter_page(param_id: int):
                         <span>Show this parameter name in <strong>bold</strong> on the laboratory report</span>
                     </label>
                 </div>
+                <div class="form-group">
+                    <label style="display:flex; align-items:center; gap:8px; cursor:pointer; color:#1d4ed8;">
+                        <input type="checkbox" name="is_header" value="1" {'checked' if int(param[8] or 0) else ''} style="width:17px; height:17px; accent-color:#1d4ed8;">
+                        <span><strong>Hide in Result Entry</strong> - this parameter is NOT shown when entering results, but it still prints on the report as a bold heading</span>
+                    </label>
+                </div>
                 <button type="submit" class="btn-save">Update Parameter</button>
             </form>
         </div>
@@ -11056,18 +11105,20 @@ def update_parameter(
     ref_range: str = Form(""), 
     default_result: str = Form(""),
     input_type: str = Form("numeric"),
-    is_bold: int = Form(0)
+    is_bold: int = Form(0),
+    is_header: int = Form(0)
 ):
     conn = get_db_connection()
     cursor = conn.cursor()
+    ensure_is_header_column(cursor, conn)
 
     cursor.execute("SELECT test_id FROM test_parameters WHERE id = ?", (param_id,))
     res = cursor.fetchone()
     test_id = res[0] if res else 1
 
     cursor.execute(
-        "UPDATE test_parameters SET param_name = ?, unit = ?, ref_range = ?, default_result = ?, input_type = ?, is_bold = ? WHERE id = ?",
-        (param_name, unit, ref_range, default_result, input_type, 1 if is_bold else 0, param_id)
+        "UPDATE test_parameters SET param_name = ?, unit = ?, ref_range = ?, default_result = ?, input_type = ?, is_bold = ?, is_header = ? WHERE id = ?",
+        (param_name, unit, ref_range, default_result, input_type, 1 if is_bold else 0, 1 if is_header else 0, param_id)
     )
     conn.commit()
     conn.close()
@@ -11193,6 +11244,7 @@ async def update_param_orders(request: Request):
 
     conn = get_db_connection()
     cursor = conn.cursor()
+    ensure_is_header_column(cursor, conn)
 
     # NOTE: is_bold is now guaranteed to exist by
     # seed_standard_tests_and_parameters() at process startup, so the
@@ -11246,8 +11298,8 @@ async def update_param_orders(request: Request):
 
     for new_order, param_id in enumerate(ordered_ids, start=1):
         cursor.execute(
-            "UPDATE test_parameters SET display_order = ?, is_bold = ? WHERE id = ? AND test_id = ?",
-            (new_order, 1 if form_data.get(f"bold_{param_id}") else 0, param_id, test_id)
+            "UPDATE test_parameters SET display_order = ?, is_bold = ?, is_header = ? WHERE id = ? AND test_id = ?",
+            (new_order, 1 if form_data.get(f"bold_{param_id}") else 0, 1 if form_data.get(f"header_{param_id}") else 0, param_id, test_id)
         )
 
     conn.commit()
@@ -12201,12 +12253,16 @@ def test_entry_page(patient_id: int, test_id: int):
         except Exception:
             abx_ids, abx_sel = [], set()
         abx_first_id = abx_ids[0] if abx_ids else None
+        _hdr_ids = get_header_param_ids(cursor, test_id)
         for p in params:
             p_id_param = p["id"]
             p_name_val = p["p_name"]
             # Structural spacer parameters are intentionally preserved in the
             # database and final report, but hidden from Result Entry.
             if str(p_name_val or "").strip() in {"", ".", "-", "_"}:
+                continue
+            # "Heading only" parameters print on the report but have no result.
+            if int(p_id_param) in _hdr_ids:
                 continue
             unit_val = p["unit"] or ""
             is_calculated = bool(p["is_calculated"]) if "is_calculated" in p.keys() else False
@@ -12974,9 +13030,12 @@ def patient_results(request: Request, patient_id: int, updated: Optional[str] = 
                 _pf_tp = _prefetch_tp_info(cursor, _pf_ids)
                 _pf_rr = _prefetch_ref_ranges(cursor, _pf_ids)
                 _pf_pr = _prefetch_param_results(cursor, patient_id, t_id)
+                _hdr_ids = get_header_param_ids(cursor, t_id)
                 for p_item in params:
                     p_id_param = p_item["id"]
                     p_name_val = p_item["p_name"]
+                    if int(p_id_param) in _hdr_ids:
+                        continue  # "Heading only": report-only, no result entry
                     # Structural spacer parameters (blank, ".", "-", "_")
                     # are intentionally preserved in the database and on
                     # the final report, but hidden here on Result Entry -
@@ -18654,6 +18713,11 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                 continue
 
             p_name=raw_name_str or "Parameter"
+            _is_hdr_row = False
+            try:
+                _is_hdr_row = int(d.get("is_header", 0) or 0) == 1
+            except (TypeError, ValueError):
+                _is_hdr_row = False
             unit=str(d.get(unit_col,"") or "").strip() if unit_col else ""
             default_ref=str(d.get(range_col,"") or "").strip() if range_col else ""
             matched=select_best_ref_range(cursor,int(p_id),patient_gender,patient_age_days,prefetched=_pf_rr) if p_id is not None else None
@@ -18708,6 +18772,15 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                 (html.escape(unit), align_unit, "normal", "#333"),
                 (html.escape(ref_range or ""), align_ref, "normal", "#333"),
             ]
+            if _is_hdr_row:
+                # "Heading only": bold name, every other column left blank.
+                cells = [
+                    (html.escape(p_name), align_inv, "bold", "#000"),
+                    ("", align_res, "normal", "#000"),
+                    ("", align_flag, "normal", "#000"),
+                    ("", align_unit, "normal", "#000"),
+                    ("", align_ref, "normal", "#000"),
+                ]
             row_cells = []
             for idx, (cell_value, cell_align, cell_weight, cell_color) in enumerate(cells):
                 if cell_align == "none":
