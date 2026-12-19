@@ -19069,18 +19069,18 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
     _fbc_compact_css = ""
     if is_fbc:
         try:
-            _fbc_pad = max(1.0, float(print_settings['row_padding_px']) - 1.0)
-            _fbc_lh = min(float(print_settings['line_height']), 1.1)
+            _fbc_pad = max(1.0, float(print_settings['row_padding_px']) - 0.5)
+            _fbc_lh = min(float(print_settings['line_height']), 1.15)
             _fbc_gap = min(float(print_settings['footer_gap_px']), 4.0)
         except (TypeError, ValueError, KeyError):
-            _fbc_pad, _fbc_lh, _fbc_gap = 2.0, 1.1, 4.0
+            _fbc_pad, _fbc_lh, _fbc_gap = 2.5, 1.15, 4.0
         _fbc_compact_css = (
             ":root { "
             f"--dynamic-row-padding: {_fbc_pad:g}px; "
             f"--dynamic-line-height: {_fbc_lh:g}; "
             f"--dynamic-footer-gap: {_fbc_gap:g}px; "
             "} "
-            '.report-table td[colspan][style*="height:10px"] { height: 4px !important; line-height: 4px !important; } '
+            '.report-table td[colspan][style*="height:10px"] { height: 6px !important; line-height: 6px !important; } '
             ".end-report-text { margin: 2px 0 !important; } "
         )
 
