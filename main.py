@@ -18566,11 +18566,19 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
     absolute_diff_html = ""
     if is_fbc and total_wbc_value is not None and differential_percentages:
         diff_labels = {
-            "neutrophils": "Absolute Neutrophils",
-            "lymphocytes": "Absolute Lymphocytes",
-            "monocytes": "Absolute Monocytes",
-            "eosinophils": "Absolute Eosinophils",
-            "basophils": "Absolute Basophils",
+            "neutrophils": "NEUTROPHILS",
+            "lymphocytes": "LYMPHOCYTES",
+            "monocytes": "MONOCYTES",
+            "eosinophils": "EOSINOPHILS",
+            "basophils": "BASOPHILS",
+        }
+        # Standard adult reference ranges for the absolute counts.
+        diff_ref_ranges = {
+            "neutrophils": "2.00 - 7.00",
+            "lymphocytes": "0.80 - 4.00",
+            "monocytes": "0.12 - 1.20",
+            "eosinophils": "0.02 - 0.50",
+            "basophils": "0.00 - 0.20",
         }
 
         def _abs_diff_row(cells):
@@ -18608,12 +18616,18 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                 continue
             pct_value = differential_percentages[key]
             absolute_value = (total_wbc_value * pct_value) / 100.0
+            abs_ref = diff_ref_ranges.get(key, "")
+            abs_text = f"{absolute_value:.2f}"
+            try:
+                abs_flag, abs_abnormal = evaluate_result_flag(abs_text, abs_ref)
+            except Exception:
+                abs_flag, abs_abnormal = "", False
             diff_section_html += _abs_diff_row([
                 (diff_labels[key], align_inv, "normal", "#000"),
-                (f"{absolute_value:.2f}", align_res, "normal", "#000"),
-                ("", align_flag, "normal", "#000"),
+                (abs_text, align_res, "bold" if abs_abnormal else "normal", "#000"),
+                (abs_flag, align_flag, "bold", "#000"),
                 ("&times;10&sup3;/&micro;L", align_unit, "normal", "#333"),
-                ("", align_ref, "normal", "#333"),
+                (abs_ref, align_ref, "normal", "#333"),
             ])
 
         # Append directly into the main results table body, so these rows
