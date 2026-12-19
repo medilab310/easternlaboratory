@@ -19061,6 +19061,29 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
         f"line-height: {float(_ps.get('note_line_height', 1.4))} !important; }}"
     )
 
+    # FBC only: it has many parameters, so its table runs long and pushed the
+    # MLT details / QR / "Printed on" footer down over the letterhead's own
+    # footer artwork. For FBC ONLY, tighten row spacing (and the blank spacer
+    # rows) a little so the whole report, footer included, fits above the
+    # letterhead footer. Every other test is left exactly as before.
+    _fbc_compact_css = ""
+    if is_fbc:
+        try:
+            _fbc_pad = max(1.0, float(print_settings['row_padding_px']) - 1.0)
+            _fbc_lh = min(float(print_settings['line_height']), 1.1)
+            _fbc_gap = min(float(print_settings['footer_gap_px']), 4.0)
+        except (TypeError, ValueError, KeyError):
+            _fbc_pad, _fbc_lh, _fbc_gap = 2.0, 1.1, 4.0
+        _fbc_compact_css = (
+            ":root { "
+            f"--dynamic-row-padding: {_fbc_pad:g}px; "
+            f"--dynamic-line-height: {_fbc_lh:g}; "
+            f"--dynamic-footer-gap: {_fbc_gap:g}px; "
+            "} "
+            '.report-table td[colspan][style*="height:10px"] { height: 4px !important; line-height: 4px !important; } '
+            ".end-report-text { margin: 2px 0 !important; } "
+        )
+
     return f"""
     <!DOCTYPE html>
     <html>
@@ -19086,6 +19109,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                 --dynamic-mlt-details-font: {print_settings['mlt_details_font_size_px']}px;
                 --dynamic-category-note-font: {print_settings['category_note_font_size']}px;
             }}
+            {_fbc_compact_css}
             body {{ font-family: Verdana, Geneva, sans-serif !important; font-size: var(--dynamic-font-size); background: #f0f2f5; margin: 0; padding: 20px; color: #000; }}
             .report-page, .report-page * {{ font-family: Verdana, Geneva, sans-serif !important; font-size: var(--dynamic-font-size) !important; }}
             .action-bar {{ max-width: 800px; margin: 0 auto 15px auto; background: white; padding: 10px 20px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }}
