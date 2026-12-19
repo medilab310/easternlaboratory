@@ -6525,7 +6525,7 @@ def _render_bill_test_management_page(conn, cursor, search, msg, can_bill=False)
 <title>Bill &amp; Test Management</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 <style>
-.bm{--ac:var(--sk-head,#0d47a1);--ac-soft:color-mix(in srgb,var(--ac) 9%,#fff);--ac-mid:color-mix(in srgb,var(--ac) 22%,#fff);--tx:#1e293b;--mu:#64748b;--bd:#dbe4f0;--ok:#15803d;--warn:#b45309;--bad:#dc2626;color:var(--tx);font-family:inherit}
+.bm,.bm-modal-bg,.bm-toast{--ac:var(--sk-head,#0d47a1);--ac-soft:color-mix(in srgb,var(--ac) 9%,#fff);--ac-mid:color-mix(in srgb,var(--ac) 22%,#fff);--tx:#1e293b;--mu:#64748b;--bd:#dbe4f0;--ok:#15803d;--warn:#b45309;--bad:#dc2626;color:var(--tx);font-family:inherit}
 .bm *{box-sizing:border-box}
 .bm-hidden{display:none!important}
 .bm-sub{margin:0 0 14px;color:var(--mu);font-size:13px}
