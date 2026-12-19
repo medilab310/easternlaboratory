@@ -2489,6 +2489,120 @@ def test_has_abst_params(cursor, test_id) -> bool:
     return False
 
 
+# ---------------------------------------------------------------------
+# ABST antibiotic selection (which antibiotics print on a culture report)
+#   * abst_default_antibiotics : per-test DEFAULT set (set from Result Entry,
+#                                no need to touch the test parameters)
+#   * patient_abst_choice      : per-patient/test choice once it was saved
+# Antibiotics that are not selected are hidden from the printed report and
+# need no result entry.
+# ---------------------------------------------------------------------
+def ensure_abst_choice_tables(cursor) -> None:
+    try:
+        cursor.execute("CREATE TABLE IF NOT EXISTS abst_default_antibiotics (test_id INTEGER, parameter_id INTEGER, PRIMARY KEY (test_id, parameter_id))")
+        cursor.execute("CREATE TABLE IF NOT EXISTS patient_abst_choice (patient_id INTEGER, test_id INTEGER, parameter_id INTEGER, selected INTEGER DEFAULT 1, PRIMARY KEY (patient_id, test_id, parameter_id))")
+    except Exception:
+        pass
+
+
+def get_abst_antibiotic_ids(id_name_pairs) -> list:
+    """Parameter ids that sit AFTER the ABST/antibiotic heading row."""
+    ids, seen = [], False
+    for pid, pname in id_name_pairs:
+        name = str(pname or "").strip()
+        if not seen:
+            if is_abst_section_marker(name):
+                seen = True
+            continue
+        if name in ("", ".", "-", "_") or is_abst_section_marker(name):
+            continue
+        ids.append(str(pid))
+    return ids
+
+
+def get_abst_selection(cursor, patient_id, test_id, ab_ids) -> set:
+    """Selected antibiotic ids (as strings): saved patient choice, else the
+    test's default set, else everything."""
+    ensure_abst_choice_tables(cursor)
+    try:
+        cursor.execute("SELECT parameter_id, selected FROM patient_abst_choice WHERE patient_id = ? AND test_id = ?", (patient_id, test_id))
+        rows = cursor.fetchall()
+        if rows:
+            known = {str(r[0]): int(r[1] or 0) for r in rows}
+            return {a for a in ab_ids if known.get(a, 1)}
+        cursor.execute("SELECT parameter_id FROM abst_default_antibiotics WHERE test_id = ?", (test_id,))
+        defaults = {str(r[0]) for r in cursor.fetchall()}
+        if defaults:
+            return {a for a in ab_ids if a in defaults}
+    except Exception:
+        pass
+    return set(ab_ids)
+
+
+def save_abst_selection(cursor, patient_id, test_id, form_data) -> None:
+    """Persist the antibiotic ticks of one test from a posted form."""
+    ensure_abst_choice_tables(cursor)
+    all_ids = [x for x in str(form_data.get(f"abx_all_{test_id}") or "").split(",") if x.strip()]
+    try:
+        cursor.execute("DELETE FROM patient_abst_choice WHERE patient_id = ? AND test_id = ?", (patient_id, test_id))
+        for a in all_ids:
+            sel = 1 if form_data.get(f"abx_{test_id}_{a}") else 0
+            cursor.execute("INSERT INTO patient_abst_choice (patient_id, test_id, parameter_id, selected) VALUES (?, ?, ?, ?)",
+                           (patient_id, test_id, int(a), sel))
+    except Exception:
+        pass
+
+
+ABX_JS = r"""
+<script>
+function abxToggle(cb){
+  var row = cb.closest('[data-abx-row]'); if(!row) return;
+  var inp = row.querySelector('.param-input');
+  if(inp){ inp.disabled = !cb.checked; }
+  row.style.opacity = cb.checked ? '1' : '.45';
+}
+function abxAll(tid, v){
+  document.querySelectorAll('input[data-abx-test="'+tid+'"]').forEach(function(cb){ if(!cb.disabled){ cb.checked = v; abxToggle(cb); } });
+}
+function abxSaveDefault(tid){
+  var ids = [];
+  document.querySelectorAll('input[data-abx-test="'+tid+'"]').forEach(function(cb){ if(cb.checked) ids.push(cb.getAttribute('data-pid')); });
+  fetch('/abst-set-default/'+tid, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ids: ids})})
+    .then(function(r){ return r.json(); })
+    .then(function(j){ alert(j.ok ? ('Default saved: ' + j.count + ' antibiotics will be pre-selected for this test.') : (j.error || 'Could not save default.')); })
+    .catch(function(){ alert('Could not save default.'); });
+}
+document.addEventListener('DOMContentLoaded', function(){
+  document.querySelectorAll('input[data-abx-test]').forEach(function(cb){ abxToggle(cb); });
+});
+</script>
+"""
+
+
+def build_abx_panel_html(test_id, ab_ids, locked) -> str:
+    if locked:
+        return ""
+    return f"""
+    <div class="no-print" style="margin:10px 0 6px 0; background:#ecfeff; border:1px solid #a5f3fc; border-radius:8px; padding:8px 12px; display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+        <input type="hidden" name="abx_present_{test_id}" value="1">
+        <input type="hidden" name="abx_all_{test_id}" value="{','.join(ab_ids)}">
+        <span style="font-size:12.5px; font-weight:700; color:#0e7490;"><i class="fa-solid fa-vial-circle-check"></i> Antibiotics to print &mdash; untick the ones NOT needed</span>
+        <button type="button" onclick="abxAll({test_id}, true)" style="background:#0891b2;color:#fff;border:none;padding:4px 10px;border-radius:5px;font-size:11.5px;font-weight:600;cursor:pointer;">Select all</button>
+        <button type="button" onclick="abxAll({test_id}, false)" style="background:#64748b;color:#fff;border:none;padding:4px 10px;border-radius:5px;font-size:11.5px;font-weight:600;cursor:pointer;">Clear all</button>
+        <button type="button" onclick="abxSaveDefault({test_id})" style="background:#16a34a;color:#fff;border:none;padding:4px 10px;border-radius:5px;font-size:11.5px;font-weight:600;cursor:pointer;">Save current ticks as DEFAULT</button>
+    </div>
+    """
+
+
+def abx_checkbox_html(test_id, pid, checked, locked) -> str:
+    return (
+        f'<input type="checkbox" name="abx_{test_id}_{pid}" value="1" data-abx-test="{test_id}" data-pid="{pid}" '
+        f'onchange="abxToggle(this)" title="Print this antibiotic on the report"'
+        f'{" checked" if checked else ""}{" disabled" if locked else ""} '
+        'style="width:14px;height:14px;margin:0 6px 0 0;vertical-align:middle;cursor:pointer;">'
+    )
+
+
 def normalize_wa_phone(raw) -> str:
     """Patient phone -> international digits for WhatsApp (Sri Lanka default)."""
     digits = re.sub(r"\D", "", str(raw or ""))
@@ -12077,6 +12191,16 @@ def test_entry_page(patient_id: int, test_id: int):
         """
         _pf_rr = _prefetch_ref_ranges(cursor, [_pp["id"] for _pp in params])
         _pf_pr = _prefetch_param_results(cursor, patient_id, test_id)
+        # ABST: which antibiotics are ticked to print (culture tests only).
+        abx_ids, abx_sel = [], set()
+        try:
+            if test_is_culture(t_name) or test_has_abst_params(cursor, test_id):
+                abx_ids = get_abst_antibiotic_ids([(_pp["id"], _pp["p_name"]) for _pp in params])
+                if abx_ids:
+                    abx_sel = get_abst_selection(cursor, patient_id, test_id, abx_ids)
+        except Exception:
+            abx_ids, abx_sel = [], set()
+        abx_first_id = abx_ids[0] if abx_ids else None
         for p in params:
             p_id_param = p["id"]
             p_name_val = p["p_name"]
@@ -12165,9 +12289,14 @@ def test_entry_page(patient_id: int, test_id: int):
                     f'<input type="checkbox" name="bold_{test_id}_{p_id_param}" value="1"{bold_checked}{bold_disabled} style="width:13px;height:13px;margin:0;">Bold</label>'
                 )
 
+            _is_abx = str(p_id_param) in abx_ids
+            if _is_abx and str(p_id_param) == abx_first_id:
+                param_form_html += build_abx_panel_html(test_id, abx_ids, has_results)
+            _abx_row_attr = " data-abx-row=\"1\"" if _is_abx else ""
+            _abx_cb = abx_checkbox_html(test_id, p_id_param, str(p_id_param) in abx_sel, has_results) if (_is_abx and not has_results) else ""
             param_form_html += f"""
-            <div style="display:grid; grid-template-columns: minmax(200px,2fr) minmax(260px,3.4fr) 62px 90px minmax(140px,1.6fr); margin-bottom: 4px; align-items:center; gap:10px;">
-                <label style="font-weight:600;color:#334155;font-size:14px;">{html.escape(str(p_name_val))}{badge}</label>
+            <div{_abx_row_attr} style="display:grid; grid-template-columns: minmax(200px,2fr) minmax(260px,3.4fr) 62px 90px minmax(140px,1.6fr); margin-bottom: 4px; align-items:center; gap:10px;">
+                <label style="font-weight:600;color:#334155;font-size:14px;">{_abx_cb}{html.escape(str(p_name_val))}{badge}</label>
                 <input type="text" name="param_{test_id}_{p_id_param}" value="{html.escape(final_val)}" placeholder="{'Auto calculated' if (is_calculated and not auto_calc_off) else 'Enter result...'}" class="param-input" onkeydown="handleParamKeyNav(event, this)" {calc_attr}{calc_data_attr}>
                 {bold_html}
                 {unit_html}
@@ -12413,7 +12542,7 @@ def test_entry_page(patient_id: int, test_id: int):
                 if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Enter") return;
                 event.preventDefault();
                 var scope = inputEl.closest('form') || document;
-                var inputs = Array.prototype.slice.call(scope.querySelectorAll('.param-input'));
+                var inputs = Array.prototype.slice.call(scope.querySelectorAll('.param-input')).filter(function(e){{ return !e.disabled; }});
                 var idx = inputs.indexOf(inputEl);
                 if (idx === -1) return;
                 var nextIdx = (event.key === "ArrowUp") ? idx - 1 : idx + 1;
@@ -12444,6 +12573,7 @@ def test_entry_page(patient_id: int, test_id: int):
                 <form action="/save-specific-test/{patient_id}/{test_id}" method="post">
                     {critical_box_html}
                     {abst_toggle_html}
+                    {ABX_JS if abx_ids else ""}
                     {auto_calc_toggle_html}
                     {param_form_html}
                     {save_action_html}
@@ -12467,6 +12597,28 @@ def test_entry_page(patient_id: int, test_id: int):
 # -------------------------------------------------------------
 # 3. BACKEND ACTION ENDPOINTS (Saving & Updates)
 # -------------------------------------------------------------
+@app.post("/abst-set-default/{test_id}")
+async def abst_set_default(test_id: int, request: Request):
+    if not user_can(request, "can_edit_results"):
+        return JSONResponse({"ok": False, "error": "Not allowed."}, status_code=403)
+    try:
+        data = await request.json()
+        ids = [int(x) for x in (data.get("ids") or [])]
+    except Exception:
+        return JSONResponse({"ok": False, "error": "Bad request."}, status_code=400)
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        ensure_abst_choice_tables(cursor)
+        cursor.execute("DELETE FROM abst_default_antibiotics WHERE test_id = ?", (test_id,))
+        for pid in ids:
+            cursor.execute("INSERT INTO abst_default_antibiotics (test_id, parameter_id) VALUES (?, ?)", (test_id, pid))
+        conn.commit()
+    finally:
+        conn.close()
+    return JSONResponse({"ok": True, "count": len(ids)})
+
+
 @app.post("/update-patient-info/{patient_id}")
 def update_patient_info(
     patient_id: int,
@@ -12613,6 +12765,10 @@ async def save_specific_test(patient_id: int, test_id: int, request: Request):
                        (hide_abst_flag, patient_id, test_id))
     except Exception:
         pass
+
+    # Which antibiotics are ticked to print (only posted for culture tests).
+    if form_data.get(f"abx_present_{test_id}"):
+        save_abst_selection(cursor, patient_id, test_id, form_data)
 
     # Persist the exact time this test's results were saved.
     cursor.execute("UPDATE patient_assigned_tests SET saved_at = ? WHERE patient_id = ? AND test_id = ?",
@@ -12949,8 +13105,23 @@ def patient_results(request: Request, patient_id: int, updated: Optional[str] = 
                         <span>Parameter</span><span>Result</span><span style="text-align:center;">Bold</span><span>Unit</span><span>Ref. Range</span>
                     </div>
                     <div style="display: grid; gap: 4px; margin-bottom: 8px;">"""
+                    abx_ids, abx_sel = [], set()
+                    try:
+                        if test_is_culture(t_name) or test_has_abst_params(cursor, t_id):
+                            abx_ids = get_abst_antibiotic_ids([(_pv[0], _pv[1]) for _pv in param_values])
+                            if abx_ids:
+                                abx_sel = get_abst_selection(cursor, p_id, t_id, abx_ids)
+                    except Exception:
+                        abx_ids, abx_sel = [], set()
+                    if abx_ids:
+                        categories_html += ABX_JS
                     for p_id_param, p_name_val, default_val, p_val, unit_val, selected_ref, p_bold in param_values:
                         final_val = p_val if p_val != "" else default_val
+                        _is_abx = str(p_id_param) in abx_ids
+                        if _is_abx and str(p_id_param) == abx_ids[0]:
+                            categories_html += build_abx_panel_html(t_id, abx_ids, has_results)
+                        _abx_row_attr = ' data-abx-row="1"' if _is_abx else ""
+                        _abx_cb = abx_checkbox_html(t_id, p_id_param, str(p_id_param) in abx_sel, has_results) if (_is_abx and not has_results) else ""
 
                         bold_disabled = ' disabled' if has_results else ''
                         bold_checked = ' checked' if p_bold else ''
@@ -12961,8 +13132,8 @@ def patient_results(request: Request, patient_id: int, updated: Optional[str] = 
                         unit_html = f'<span style="font-size:11.5px;color:#64748b;">{html.escape(str(unit_val))}</span>' if unit_val else '<span></span>'
 
                         categories_html += f"""
-                        <div class="rt-row" style="display: grid; grid-template-columns: minmax(140px,1.6fr) minmax(90px,1.8fr) 50px 60px minmax(90px,1.3fr); align-items: center; gap: 8px; padding: 2px 0;">
-                            <label style="font-size: 13px; font-weight: 600; color: #475569;">{html.escape(str(p_name_val))}</label>
+                        <div class="rt-row"{_abx_row_attr} style="display: grid; grid-template-columns: minmax(140px,1.6fr) minmax(90px,1.8fr) 50px 60px minmax(90px,1.3fr); align-items: center; gap: 8px; padding: 2px 0;">
+                            <label style="font-size: 13px; font-weight: 600; color: #475569;">{_abx_cb}{html.escape(str(p_name_val))}</label>
                             <input type="text" name="param_{t_id}_{p_id_param}" value="{html.escape(str(final_val))}" placeholder="Result..." class="param-input" onkeydown="handleParamKeyNav(event, this)" {value_input_attr}>
                             <label style="display:flex;align-items:center;gap:3px;font-size:10.5px;color:#64748b;cursor:{'not-allowed' if has_results else 'pointer'};white-space:nowrap;" title="Print this result in bold on the report">
                                 <input type="checkbox" name="bold_{t_id}_{p_id_param}" value="1"{bold_checked}{bold_disabled} style="width:12px;height:12px;margin:0;">Bold
@@ -13180,7 +13351,7 @@ def patient_results(request: Request, patient_id: int, updated: Optional[str] = 
                 if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Enter") return;
                 event.preventDefault();
                 var scope = inputEl.closest('form') || document;
-                var inputs = Array.prototype.slice.call(scope.querySelectorAll('.param-input'));
+                var inputs = Array.prototype.slice.call(scope.querySelectorAll('.param-input')).filter(function(e){{ return !e.disabled; }});
                 var idx = inputs.indexOf(inputEl);
                 if (idx === -1) return;
                 var nextIdx = (event.key === "ArrowUp") ? idx - 1 : idx + 1;
@@ -15623,6 +15794,12 @@ async def save_test_results(request: Request):
         # Culture/ABST visibility. Checkbox is only present for culture-type
         # tests; an unchecked box submits nothing, so the flag is derived from
         # the hidden companion field listing which assigned rows were on-screen.
+        for key, value in list(form_data.items()):
+            if key.startswith("abx_present_"):
+                try:
+                    save_abst_selection(cursor, patient_id, int(key.replace("abx_present_", "", 1)), form_data)
+                except Exception:
+                    pass
         for key, value in form_data.items():
             if key.startswith("abst_present_"):
                 assigned_id_abst = key.replace("abst_present_", "", 1)
@@ -18394,6 +18571,18 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
         critical_html = ""
     in_abst_section = False
 
+    # Antibiotics NOT ticked for printing (per patient choice, else the test's
+    # default set) are left out of the report.
+    abx_hidden_ids = set()
+    seen_abst_heading_print = False
+    try:
+        if params and test_is_culture(test_name):
+            _abx_all = get_abst_antibiotic_ids([(dict(_pp).get("id"), dict(_pp).get(name_col)) for _pp in params])
+            if _abx_all:
+                abx_hidden_ids = set(_abx_all) - get_abst_selection(cursor, patient_id, test_id, _abx_all)
+    except Exception:
+        abx_hidden_ids = set()
+
     # Auto-hide: a culture test whose ABST block was never filled in (nothing
     # entered under the ABST heading) prints without the empty ABST table,
     # even if the operator forgot to tick "Hide ABST".
@@ -18455,6 +18644,8 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
             # visible.
             raw_name_val = d.get(name_col)
             raw_name_str = str(raw_name_val).strip() if raw_name_val is not None else ""
+            if abx_hidden_ids and str(p_id) in abx_hidden_ids:
+                continue
             if raw_name_str in ("", ".", "-", "_"):
                 rows_html += (
                     f'<tr><td colspan="{visible_col_count}" '
