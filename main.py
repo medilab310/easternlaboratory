@@ -12097,6 +12097,80 @@ def patient_previous_history(patient_id: int):
 # -------------------------------------------------------------
 # 2. DEDICATED TEST ENTRY & PRINT PAGE (With Lock & Reset Unlock Mechanism)
 # -------------------------------------------------------------
+# Per-parameter "Edit" (unlock one saved result without resetting the test).
+# Plain (non f-string) text, injected into the Result Entry page <head>.
+_PE_ASSETS = """
+<style>
+  .pe-cell { display:flex; align-items:center; gap:8px; min-width:0; }
+  .pe-cell .param-input { flex:1 1 auto; min-width:0; }
+  .pe-btn { flex:0 0 auto; display:inline-flex; align-items:center; gap:5px; background:#eef3fb; color:#0d47a1; border:1px solid #c9d9f3; border-radius:6px; padding:6px 11px; font-size:12px; font-weight:600; cursor:pointer; transition:all .15s ease; white-space:nowrap; }
+  .pe-btn:hover { background:#dce8fb; border-color:#0d47a1; }
+  .pe-row.pe-editing .pe-btn { background:#fff7ed; color:#b45309; border-color:#fcd9a8; }
+  .pe-row.pe-editing .pe-btn:hover { background:#ffedd5; border-color:#f59e0b; }
+  .pe-row.pe-editing { background:linear-gradient(90deg, rgba(245,158,11,.10), rgba(245,158,11,0) 70%); border-radius:8px; box-shadow:inset 3px 0 0 #f59e0b; padding:3px 0; }
+  .pe-row.pe-editing .param-input { background:#fff !important; color:#0f172a !important; border-color:#f59e0b !important; cursor:text !important; box-shadow:0 0 0 3px rgba(245,158,11,.18); }
+  .pe-row.pe-editing .pe-bold { cursor:pointer !important; }
+  .pe-bar { position:sticky; bottom:12px; z-index:20; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-top:16px; padding:12px 16px; background:linear-gradient(90deg,#0f3b8f 0%,#0d47a1 100%); color:#fff; border-radius:10px; box-shadow:0 8px 24px rgba(13,71,161,.28); font-size:13px; }
+  .pe-bar-msg i { margin-right:6px; }
+  .pe-bar-actions { display:flex; gap:8px; }
+  .pe-bar-cancel { background:rgba(255,255,255,.14); color:#fff; border:1px solid rgba(255,255,255,.35); border-radius:6px; padding:8px 16px; font-size:13px; font-weight:600; cursor:pointer; }
+  .pe-bar-cancel:hover { background:rgba(255,255,255,.24); }
+  .pe-bar-save { background:linear-gradient(135deg,#10b981 0%,#059669 100%); color:#fff; border:none; border-radius:6px; padding:8px 20px; font-size:13px; font-weight:700; cursor:pointer; box-shadow:0 3px 8px rgba(16,185,129,.35); }
+  .pe-bar-save:hover { background:linear-gradient(135deg,#059669 0%,#047857 100%); }
+</style>
+<script>
+(function(){
+  function rowParts(row){
+    return {
+      input: row.querySelector('.param-input'),
+      flag: row.querySelector('input[type=hidden][name^="unlock_"]'),
+      bold: row.querySelector('.pe-bold input[type=checkbox]'),
+      btn: row.querySelector('.pe-btn')
+    };
+  }
+  function refresh(){
+    var n = document.querySelectorAll('.pe-row.pe-editing').length;
+    var bar = document.getElementById('pe-bar'), note = document.getElementById('pe-locked-note');
+    var c = document.getElementById('pe-count');
+    if (c) c.textContent = n;
+    if (bar) bar.style.display = n ? 'flex' : 'none';
+    if (note) note.style.display = n ? 'none' : '';
+  }
+  function unlock(row){
+    var p = rowParts(row); if (!p.input) return;
+    if (p.input.dataset.peOrig === undefined) p.input.dataset.peOrig = p.input.value;
+    if (p.bold && p.bold.dataset.peOrig === undefined) p.bold.dataset.peOrig = p.bold.checked ? '1' : '0';
+    p.input.disabled = false;
+    if (p.flag) p.flag.disabled = false;
+    if (p.bold) p.bold.disabled = false;
+    row.classList.add('pe-editing');
+    if (p.btn) p.btn.innerHTML = '<i class="fa-solid fa-xmark"></i> Cancel';
+    p.input.focus(); if (p.input.select) p.input.select();
+  }
+  function relock(row){
+    var p = rowParts(row); if (!p.input) return;
+    if (p.input.dataset.peOrig !== undefined) p.input.value = p.input.dataset.peOrig;
+    if (p.bold && p.bold.dataset.peOrig !== undefined) p.bold.checked = (p.bold.dataset.peOrig === '1');
+    p.input.disabled = true;
+    if (p.flag) p.flag.disabled = true;
+    if (p.bold) p.bold.disabled = true;
+    row.classList.remove('pe-editing');
+    if (p.btn) p.btn.innerHTML = '<i class="fa-solid fa-pen"></i> Edit';
+  }
+  window.peToggle = function(btn){
+    var row = btn.closest('.pe-row'); if (!row) return;
+    if (row.classList.contains('pe-editing')) relock(row); else unlock(row);
+    refresh();
+  };
+  window.peCancelAll = function(){
+    document.querySelectorAll('.pe-row.pe-editing').forEach(relock);
+    refresh();
+  };
+})();
+</script>
+"""
+
+
 @app.post("/reset-test-results/{patient_id}/{test_id}")
 async def reset_test_results(patient_id: int, test_id: int):
     conn = get_db_connection()
@@ -12341,7 +12415,7 @@ def test_entry_page(patient_id: int, test_id: int):
                 bold_disabled = ' disabled' if has_results else ''
                 bold_checked = ' checked' if p_is_bold else ''
                 bold_html = (
-                    f'<label style="display:flex;align-items:center;gap:4px;font-size:11px;color:#64748b;cursor:{"not-allowed" if has_results else "pointer"};white-space:nowrap;" title="Print this result in bold on the report">'
+                    f'<label class="pe-bold" style="display:flex;align-items:center;gap:4px;font-size:11px;color:#64748b;cursor:{"not-allowed" if has_results else "pointer"};white-space:nowrap;" title="Print this result in bold on the report">'
                     f'<input type="checkbox" name="bold_{test_id}_{p_id_param}" value="1"{bold_checked}{bold_disabled} style="width:13px;height:13px;margin:0;">Bold</label>'
                 )
 
@@ -12350,10 +12424,25 @@ def test_entry_page(patient_id: int, test_id: int):
                 param_form_html += build_abx_panel_html(test_id, abx_ids, has_results)
             _abx_row_attr = " data-abx-row=\"1\"" if _is_abx else ""
             _abx_cb = abx_checkbox_html(test_id, p_id_param, str(p_id_param) in abx_sel, has_results) if (_is_abx and not has_results) else ""
+
+            # Saved & locked result: offer a per-parameter "Edit" button so the
+            # operator can unlock just this one box instead of resetting the
+            # whole test. Auto-calculated boxes (auto ON) stay read-only - they
+            # recompute by themselves when a source value is edited.
+            _row_cls = ""
+            _input_html = f"""<input type="text" name="param_{test_id}_{p_id_param}" value="{html.escape(final_val)}" placeholder="{'Auto calculated' if (is_calculated and not auto_calc_off) else 'Enter result...'}" class="param-input" onkeydown="handleParamKeyNav(event, this)" {calc_attr}{calc_data_attr}>"""
+            if has_results and (not is_calculated or auto_calc_off):
+                _row_cls = ' class="pe-row"'
+                _input_html = (
+                    '<div class="pe-cell">' + _input_html +
+                    f'<input type="hidden" name="unlock_{test_id}_{p_id_param}" value="1" disabled>'
+                    '<button type="button" class="pe-btn no-print" onclick="peToggle(this)" title="Unlock only this result to edit">'
+                    '<i class="fa-solid fa-pen"></i> Edit</button></div>'
+                )
             param_form_html += f"""
-            <div{_abx_row_attr} style="display:grid; grid-template-columns: minmax(200px,2fr) minmax(260px,3.4fr) 62px 90px minmax(140px,1.6fr); margin-bottom: 4px; align-items:center; gap:10px;">
+            <div{_row_cls}{_abx_row_attr} style="display:grid; grid-template-columns: minmax(200px,2fr) minmax(260px,3.4fr) 62px 90px minmax(140px,1.6fr); margin-bottom: 4px; align-items:center; gap:10px;">
                 <label style="font-weight:600;color:#334155;font-size:14px;">{_abx_cb}{html.escape(str(p_name_val))}{badge}</label>
-                <input type="text" name="param_{test_id}_{p_id_param}" value="{html.escape(final_val)}" placeholder="{'Auto calculated' if (is_calculated and not auto_calc_off) else 'Enter result...'}" class="param-input" onkeydown="handleParamKeyNav(event, this)" {calc_attr}{calc_data_attr}>
+                {_input_html}
                 {bold_html}
                 {unit_html}
                 {ref_html}
@@ -12361,7 +12450,18 @@ def test_entry_page(patient_id: int, test_id: int):
             """
     else:
         main_input_attr = 'disabled style="width: 100%; padding: 5px 8px; box-sizing: border-box; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; background: #f8fafc; color: #64748b; cursor: not-allowed;"' if has_results else 'style="width: 100%; padding: 5px 8px; box-sizing: border-box; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; outline: none;"'
-        param_form_html += f"""
+        if has_results:
+            param_form_html += f"""
+        <div class="pe-row" style="margin-bottom: 15px;">
+            <div class="pe-cell">
+                <input type="text" name="result_{test_id}" value="{main_result_val}" placeholder="Enter test result..." class="param-input" {main_input_attr}>
+                <input type="hidden" name="unlock_main_{test_id}" value="1" disabled>
+                <button type="button" class="pe-btn no-print" onclick="peToggle(this)" title="Unlock this result to edit"><i class="fa-solid fa-pen"></i> Edit</button>
+            </div>
+        </div>
+        """
+        else:
+            param_form_html += f"""
         <div style="margin-bottom: 15px;">
             <input type="text" name="result_{test_id}" value="{main_result_val}" placeholder="Enter test result..." {main_input_attr}>
         </div>
@@ -12446,9 +12546,17 @@ def test_entry_page(patient_id: int, test_id: int):
 
     # Save button OR Locked Warning Message
     if has_results:
-        save_action_html = """
-        <div class="locked-banner">
-            🔒 This test result is saved & locked. To edit, click the Reset button below.
+        save_action_html = f"""
+        <input type="hidden" name="edit_mode_{test_id}" value="1">
+        <div class="locked-banner" id="pe-locked-note">
+            🔒 This test result is saved &amp; locked. Click <b>Edit</b> beside a result to unlock just that one and change it.
+        </div>
+        <div id="pe-bar" class="pe-bar no-print" style="display:none;">
+            <span class="pe-bar-msg"><i class="fa-solid fa-pen-to-square"></i> <b id="pe-count">0</b> result(s) unlocked for editing - all other results stay locked.</span>
+            <span class="pe-bar-actions">
+                <button type="button" class="pe-bar-cancel" onclick="peCancelAll()">Cancel</button>
+                <button type="submit" class="pe-bar-save"><i class="fa-solid fa-floppy-disk"></i> Save Changes</button>
+            </span>
         </div>
         """
     else:
@@ -12608,6 +12716,7 @@ def test_entry_page(patient_id: int, test_id: int):
                 }}
             }}
         </script>
+        {_PE_ASSETS}
     </head>
     <body>
         <div class="container">
@@ -12764,12 +12873,21 @@ async def save_specific_test(patient_id: int, test_id: int, request: Request):
     except Exception:
         pass
     save_timestamp = now_colombo().isoformat(timespec="seconds")
+
+    # Per-parameter edit of an already saved & locked test: the page posts
+    # edit_mode_<test> plus an unlock_<test>_<param> flag for every box the
+    # operator explicitly unlocked. Only those boxes may overwrite a saved
+    # value; everything else stays exactly as stored.
+    edit_mode = bool(form_data.get(f"edit_mode_{test_id}"))
     
     for key, value in form_data.items():
         if key.startswith("param_"):
             parts = key.split("_")
             if len(parts) >= 3:
                 p_id_param = parts[2]
+                _unlocked = bool(form_data.get(f"unlock_{test_id}_{p_id_param}"))
+                if edit_mode and not _unlocked:
+                    continue
 
                 # An unchecked checkbox is simply absent from the POST body,
                 # so the flag is derived from presence of bold_<test>_<param>.
@@ -12782,7 +12900,7 @@ async def save_specific_test(patient_id: int, test_id: int, request: Request):
                 """, (patient_id, test_id, p_id_param))
                 existing_param = cursor.fetchone()
                 existing_param_value = existing_param["result_value"] if existing_param else None
-                if not (existing_param_value and str(existing_param_value).strip()):
+                if _unlocked or not (existing_param_value and str(existing_param_value).strip()):
                     cursor.execute("""
                         INSERT INTO patient_parameter_results (patient_id, test_id, parameter_id, result_value, is_bold)
                         VALUES (?, ?, ?, ?, ?)
@@ -12790,11 +12908,14 @@ async def save_specific_test(patient_id: int, test_id: int, request: Request):
                         DO UPDATE SET result_value = ?, is_bold = ?
                     """, (patient_id, test_id, p_id_param, value, is_bold_flag, value, is_bold_flag))
         elif key.startswith("result_"):
+            _main_unlocked = bool(form_data.get(f"unlock_main_{test_id}"))
+            if edit_mode and not _main_unlocked:
+                continue
             # Locking: only allow setting the result if it isn't already saved.
             cursor.execute("SELECT result FROM patient_assigned_tests WHERE patient_id = ? AND test_id = ?", (patient_id, test_id))
             existing_row = cursor.fetchone()
             existing_result = existing_row["result"] if existing_row else None
-            if not (existing_result and str(existing_result).strip()):
+            if _main_unlocked or not (existing_result and str(existing_result).strip()):
                 cursor.execute("""
                     UPDATE patient_assigned_tests 
                     SET result = ? 
@@ -12815,12 +12936,15 @@ async def save_specific_test(patient_id: int, test_id: int, request: Request):
     # Persist the "Hide ABST" preference for culture tests. The checkbox is
     # only rendered for culture/sensitivity tests, so for every other test
     # this simply writes 0 and changes nothing observable.
-    hide_abst_flag = 1 if form_data.get("hide_abst") else 0
-    try:
-        cursor.execute("UPDATE patient_assigned_tests SET hide_abst = ? WHERE patient_id = ? AND test_id = ?",
-                       (hide_abst_flag, patient_id, test_id))
-    except Exception:
-        pass
+    # (Skipped in per-parameter edit mode: that checkbox is disabled on a
+    # locked page, so its absence must not wipe the saved preference.)
+    if not edit_mode:
+        hide_abst_flag = 1 if form_data.get("hide_abst") else 0
+        try:
+            cursor.execute("UPDATE patient_assigned_tests SET hide_abst = ? WHERE patient_id = ? AND test_id = ?",
+                           (hide_abst_flag, patient_id, test_id))
+        except Exception:
+            pass
 
     # Which antibiotics are ticked to print (only posted for culture tests).
     if form_data.get(f"abx_present_{test_id}"):
