@@ -7394,7 +7394,7 @@ def build_doctor_center_fields(cursor, current_doctor, current_center,
 # ---- Register Patient: cashier panel (right side of the registration form) ----
 _REG_CASH_CSS = """
 .reg-col { display:grid; gap:12px; min-width:0; }
-.reg-col .reg-right { position:static; max-width:none; order:0; justify-self:stretch; }
+.reg-col .reg-right { position:static; max-width:none; order:0; justify-self:stretch; box-sizing:border-box; }
 .reg-col #pkgList { display:flex; flex-wrap:wrap; max-height:140px; }
 .reg-col .pk-card { flex:1 1 200px; }
 .reg-wrap.has-cash { grid-template-columns:minmax(0,820px) minmax(0,420px); }
@@ -7423,7 +7423,7 @@ _REG_CASH_CSS = """
 .form-card .reg-grid input, .form-card .reg-grid select { height:44px !important; border-radius:10px !important; border:1px solid #c5d4ee !important; border-bottom-width:4px !important; box-shadow:0 4px 10px rgba(13,71,161,.10); }
 .form-card .reg-grid input:focus, .form-card .reg-grid select:focus { border-color:#0d47a1 !important; outline:none; }
 .cash button { box-shadow:0 4px 0 rgba(0,0,0,.18); } .cash button:active { transform:translateY(3px); box-shadow:none; }
-.cs-links a[href^="/billing/whatsapp"] { background:#128c4a; font-size:16px; font-weight:800; padding:10px 22px; }
+.cs-links a[href^="/billing/whatsapp"] { background:#128c4a; font-weight:700; margin-left:auto; }
 @media (max-width:760px) { .form-card .reg-grid > * { grid-column:1 / -1 !important; } }
 @media (max-width:1100px) { .reg-wrap.has-cash { grid-template-columns:minmax(0,880px); } .cash { position:static; } }
 """
@@ -7645,9 +7645,10 @@ def add_patient_page(request: Request, saved_id: int = None, do_print: int = 0, 
                     extra = f'<div>Paid Rs. {bill["paid"]:,.2f} &nbsp; Due Rs. {max(bill["due"], 0):,.2f} &nbsp; Change Rs. {change:,.2f}</div>'
                     last_card = (f'<div style="border:2px solid #128c4a;border-radius:10px;padding:10px;text-align:center">'
                                  f'<b>Last saved bill #{saved_id}: {html.escape(bill["name"])}</b>'
-                                 f'<div class="cs-links"><a href="/billing/whatsapp/{saved_id}" target="_blank" style="flex-basis:100%">WhatsApp Bill</a>'
+                                 f'<div class="cs-links">'
                                  f'<a href="/billing/receipt/{saved_id}?autoprint=1" target="_blank">Print Bill</a>'
-                                 f'<a href="/billing?pid={saved_id}">Due / Refund / Cancel</a></div></div>')
+                                 f'<a href="/billing?pid={saved_id}">Due / Refund / Cancel</a>'
+                                 f'<a href="/billing/whatsapp/{saved_id}" target="_blank">WhatsApp Bill</a></div></div>')
                     if do_print and not pay_err:
                         extra += (f'<iframe src="/billing/receipt/{saved_id}?autoprint=1" title="Receipt" '
                                   'style="position:absolute;left:-9999px;width:400px;height:600px;border:0"></iframe>')
@@ -7714,10 +7715,10 @@ def add_patient_page(request: Request, saved_id: int = None, do_print: int = 0, 
         wrap_cls, on_submit = "reg-wrap has-cash", ""
     else:
         cash_css, cash_html, cash_js = _REG_CASH_CSS, "", ""
-    if last_card and cash_html:
-        cash_html = cash_html.replace("</aside>", last_card + "</aside>")
         save_btn = '<button type="submit" class="btn-save" id="saveBtn">Save &amp; Register Patient</button>'
         wrap_cls, on_submit = "reg-wrap", 'onsubmit="return confirmNoTests()"'
+    if last_card and cash_html:
+        cash_html = cash_html.replace("</aside>", last_card + "</aside>")
 
     return f"""
     <!DOCTYPE html>
