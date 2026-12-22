@@ -15140,6 +15140,13 @@ _BILLING_CSS = r"""
   .cb-receipt{grid-column:1 / -1;grid-row:4;max-width:420px;} .cb-kpis{grid-row:5;}
 }
 @media (max-width:820px){
+  .cb{padding:0 8px;}
+  .cb-head h1{font-size:24px;}
+  .cb-card{padding:14px 12px;border-radius:12px;}
+  .cb-tab{padding:10px 13px;min-height:40px;}
+  .cb-filter>div{flex:1 1 145px;min-width:0;}
+  .cb-filter .cb-in{width:100%;min-width:0;}
+  .cb-act a{margin:3px 4px 3px 0;}
   .cb-grid{grid-template-columns:minmax(0,1fr);}
   .cb-patient,.cb-tests,.cb-pay,.cb-actions,.cb-receipt,.cb-kpis{grid-column:1;grid-row:auto;max-width:none;}
   .cb-kpis{grid-template-columns:1fr;}
@@ -15259,6 +15266,7 @@ button.cb-unit{cursor:pointer;}
 .cb-toast.ok{background:#15803d;} .cb-toast.err{background:#b91c1c;} .cb-toast.on{display:block;}
 .cb-cancelled{background:#fee2e2;color:#991b1b;border:1px solid #fecaca;border-radius:10px;padding:10px 14px;margin-top:12px;font-weight:700;font-size:14px;}
 /* register + summary */
+.cb-pagination{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:14px;color:var(--muted);font-size:13px;}
 .cb-filter{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px;}
 .cb-filter label{font-size:12px;font-weight:800;text-transform:uppercase;display:block;margin-bottom:4px;}
 .cb-filter .cb-in{height:40px;width:auto;min-width:150px;}
@@ -15848,7 +15856,7 @@ def _valid_day(s):
     return s if re.match(r"^\d{4}-\d{2}-\d{2}$", s) else ""
 
 
-def _render_billing_register(request: Request, q: str, status: str, date_from, date_to) -> str:
+def _render_billing_register(request: Request, q: str, status: str, date_from, date_to, page: int = 1) -> str:
     today = now_colombo().date().isoformat()
     status = status if status in ("Pending", "Partial", "Paid", "Overpaid", "Legacy") else ""
     if date_from is None and date_to is None and not status and not q:
@@ -15877,12 +15885,17 @@ def _render_billing_register(request: Request, q: str, status: str, date_from, d
             sql += (" AND (substr(created_at, 1, 10) >= ? OR id IN (SELECT patient_id FROM bill_accounts) "
                     "OR id IN (SELECT patient_id FROM bill_payments))")
             params.append(go_live)
-        sql += " ORDER BY id DESC LIMIT 400"
+        sql += " ORDER BY id DESC"
         rows = _billing_agg(cur, sql, params, go_live)
     finally:
         conn.close()
     if status:
         rows = [r for r in rows if r["status"] == status]
+    total_matches = len(rows)
+    page_size = 100
+    total_pages = max(1, (total_matches + page_size - 1) // page_size)
+    page = max(1, min(int(page or 1), total_pages))
+    rows = rows[(page - 1) * page_size:page * page_size]
 
     body, tg, td, tn, tp, tb = "", 0.0, 0.0, 0.0, 0.0, 0.0
     for r in rows:
@@ -15913,6 +15926,10 @@ def _render_billing_register(request: Request, q: str, status: str, date_from, d
         chip("All recent", "/billing?view=register&date_from=&date_to=", not status and not df and not dt and not q),
     ])
     sel = lambda v: " selected" if status == v else ""
+    page_nav = (f'<div class="cb-pagination"><span>Showing {(page-1)*page_size+1 if total_matches else 0}–{min(page*page_size,total_matches)} of {total_matches} bills</span>'
+                + (f'<a class="cb-chip" href="/billing?view=register&amp;q={quote(q)}&amp;status={quote(status)}&amp;date_from={df}&amp;date_to={dt}&amp;page={page-1}">‹ Previous</a>' if page > 1 else '')
+                + f'<b>Page {page} / {total_pages}</b>'
+                + (f'<a class="cb-chip" href="/billing?view=register&amp;q={quote(q)}&amp;status={quote(status)}&amp;date_from={df}&amp;date_to={dt}&amp;page={page+1}">Next ›</a>' if page < total_pages else '') + '</div>')
     inner = f"""
     <div class="cb-card">
       <form class="cb-filter" method="get" action="/billing">
@@ -15933,7 +15950,8 @@ def _render_billing_register(request: Request, q: str, status: str, date_from, d
         <tfoot><tr><td colspan="3">Totals ({len(rows)} bills)</td><td class="r">{tg:,.2f}</td><td class="r">{td:,.2f}</td>
           <td class="r">{tn:,.2f}</td><td class="r">{tp:,.2f}</td><td class="r">{tb:,.2f}</td><td colspan="2"></td></tr></tfoot>
       </table></div>
-      <div class="cb-note">Cancelled bills are not listed (see Cancel Bills). Bills registered before {html.escape(go_live)} have no payment records and show as <b>Legacy</b> (treated as settled, not counted in totals).{' Showing the latest 400 matches.' if len(rows) >= 400 else ''}</div>
+      {page_nav}
+      <div class="cb-note">Cancelled bills are not listed (see Cancel Bills). Bills registered before {html.escape(go_live)} have no payment records and show as <b>Legacy</b> (treated as settled, not counted in totals). Page size: {page_size} bills.</div>
     </div>"""
     return _billing_page_shell("Bill Register", "Every bill with its payment status - open any bill to take a payment or reprint.", "register", inner)
 
@@ -15966,6 +15984,15 @@ def _render_billing_summary(request: Request, day: str) -> str:
                     "WHERE substr(bp.paid_at, 1, 10) = ? ORDER BY bp.id DESC LIMIT 300", (day,))
         txns = cur.fetchall()
         pend_n, pend_amt = _billing_pending(cur, go_live)
+        selected_day = datetime.fromisoformat(day).date()
+        week_start = (selected_day - timedelta(days=6)).isoformat()
+        month_start = selected_day.replace(day=1).isoformat()
+        cur.execute("SELECT COALESCE(SUM(CASE WHEN kind = 'refund' THEN -amount ELSE amount END), 0) "
+                    "FROM bill_payments WHERE substr(paid_at, 1, 10) BETWEEN ? AND ?", (week_start, day))
+        week_net = _money(cur.fetchone()[0])
+        cur.execute("SELECT COALESCE(SUM(CASE WHEN kind = 'refund' THEN -amount ELSE amount END), 0) "
+                    "FROM bill_payments WHERE substr(paid_at, 1, 10) BETWEEN ? AND ?", (month_start, day))
+        month_net = _money(cur.fetchone()[0])
     finally:
         conn.close()
     gross = sum(b["gross"] for b in bills if b["status"] != "Legacy")
@@ -15984,6 +16011,8 @@ def _render_billing_summary(request: Request, day: str) -> str:
         card("Net Collection", f"Rs. {collected - refunded:,.2f}", "g"),
         card("Cash in Drawer", f"Rs. {cash_in:,.2f}", "g", "Cash payments minus cash refunds"),
         card("Outstanding Dues", f"Rs. {pend_amt:,.2f}", "r", f"{pend_n} unpaid / partly paid bills (all days)"),
+        card("7-Day Net Collection", f"Rs. {week_net:,.2f}", "g", f"{week_start} to {day}"),
+        card("Month-to-Date Net", f"Rs. {month_net:,.2f}", "g", f"{month_start} to {day}"),
     ])
     m_rows = "".join(
         f'<tr><td>{html.escape(m)}</td><td class="r">{v["n"]}</td><td class="r">{v["in"]:,.2f}</td><td class="r">{v["out"]:,.2f}</td><td class="r"><b>{v["in"] - v["out"]:,.2f}</b></td></tr>'
@@ -16070,12 +16099,23 @@ def _render_billing_due(request):
         due, _ = _due_rows(cur)
     finally:
         conn.close()
+    today = now_colombo().date()
+    aging = {"0–30 days": 0.0, "31–60 days": 0.0, "61–90 days": 0.0, "Over 90 days": 0.0}
+    for r in due:
+        try:
+            age_days = max(0, (today - datetime.fromisoformat(str(r["created_raw"])[:10]).date()).days)
+        except Exception:
+            age_days = 0
+        bucket = "0–30 days" if age_days <= 30 else ("31–60 days" if age_days <= 60 else ("61–90 days" if age_days <= 90 else "Over 90 days"))
+        aging[bucket] += r["due"]
+    aging_html = ''.join(f'<div class="cb-kpi"><span>{label}</span><b>Rs. {amount:,.2f}</b></div>' for label, amount in aging.items())
     trs = "".join(
         f'<tr><td>{html.escape(r["ref"])}</td><td>{html.escape(r["name"])}<br><small>{html.escape(r["phone"])}</small></td>'
         f'<td>{html.escape(r["created"])}</td><td>{r["net"]:,.2f}</td><td>{r["paid"]:,.2f}</td>'
         f'<td style="color:#b3261e;font-weight:800">{r["due"]:,.2f}</td>'
         f'<td><a class="cb-tab on" href="/billing?pid={r["pid"]}">Collect</a></td></tr>' for r in due)
     inner = (f'<h3>{len(due)} pending bills, Rs. {sum(r["due"] for r in due):,.2f} due</h3>'
+             '<h3 style="margin-top:18px">Outstanding Due Aging</h3><div class="cb-sum">' + aging_html + '</div>'
              '<input placeholder="Search name, phone or ref" style="width:100%;height:42px;padding:0 10px" '
              'oninput="for(const t of document.querySelectorAll(\'#dueT tbody tr\'))t.hidden=!t.textContent.toLowerCase().includes(this.value.toLowerCase())">'
              '<div style="overflow-x:auto"><table id="dueT" style="width:100%;text-align:left" cellpadding="8"><thead><tr><th>Ref</th><th>Patient</th>'
@@ -16160,7 +16200,7 @@ def _render_billing_reports(request, date_from, date_to, cashier):
 
 @app.get("/billing", response_class=HTMLResponse)
 def billing_page(request: Request, view: str = "counter", pid: int = 0, q: str = "", status: str = "",
-                 date_from: Optional[str] = None, date_to: Optional[str] = None, day: str = "", cashier: str = ""):
+                 date_from: Optional[str] = None, date_to: Optional[str] = None, day: str = "", cashier: str = "", page: int = 1):
     if not user_can(request, "cashier_billing"):
         return render_locked_page("Cashier Billing")
     view = (view or "counter").lower()
@@ -16169,7 +16209,7 @@ def billing_page(request: Request, view: str = "counter", pid: int = 0, q: str =
     if view == "reports":
         return HTMLResponse(_render_billing_reports(request, date_from, date_to, cashier))
     if view == "register":
-        return HTMLResponse(_render_billing_register(request, (q or "").strip(), status, date_from, date_to))
+        return HTMLResponse(_render_billing_register(request, (q or "").strip(), status, date_from, date_to, page))
     if view == "summary":
         return HTMLResponse(_render_billing_summary(request, day))
     return HTMLResponse(_render_billing_counter(request, pid))
@@ -20481,12 +20521,12 @@ def sales_analytics_page(
                 'if(!source||!source.innerHTML.trim()){alert("No doctor commission data available to print.");return;}'
                 'var w=window.open("","_blank","width=1100,height=800");'
                 'if(!w){alert("Please allow pop-ups to print the doctor commission report.");return;}'
+                'w.onload=function(){w.focus();w.print();};'
                 'w.document.open();'
                 'w.document.write("<!doctype html><html><head><title>Doctor Commission Report</title>"+'
                 '"<style>body{font-family:Arial,sans-serif;color:#111;margin:18mm}h2{text-align:center;font-size:18px;margin:0 0 12px}h2:not(:first-child){margin-top:24px}p{font-size:13px}table{width:100%;border-collapse:collapse;font-size:12px;margin-top:10px}th,td{border:1px solid #999;padding:6px;text-align:left}th{background:#eef2f7}.amt{text-align:right}section{break-after:page;page-break-after:always}section:last-child{break-after:auto;page-break-after:auto}@page{size:A4 portrait;margin:12mm}</style>"+'
                 '"</head><body>"+source.innerHTML+"</body></html>");'
                 'w.document.close();'
-                'w.onload=function(){w.focus();w.print();};'
                 '}'
                 '</script>')
 
