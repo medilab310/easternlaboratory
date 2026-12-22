@@ -6165,8 +6165,10 @@ def reports_page(request: Request, start_date: str = "", end_date: str = "", rep
                 --card-border: #0f4c81;
             }}
             [data-theme="dark"] {{
-                --bg-color: #0f172a; --header-bg: #1e293b; --card-bg: #1e293b;
-                --text-main: #f8fafc; --text-muted: #94a3b8; --border-color: #334155; --btn-color: #38bdf8;
+                /* Reports & Analytics stays in a readable light palette even when the app uses Dark Mode. */
+                --bg-color: #f4f7fb; --header-bg: #0f4c81; --card-bg: #ffffff;
+                --text-main: #1e293b; --text-muted: #64748b; --border-color: #cbd5e1;
+                --btn-color: #0f4c81; --btn-hover-bg: #0f4c81; --card-border: #0f4c81;
             }}
             [data-theme="emerald"] {{
                 --bg-color: #f0fdf4; --header-bg: #065f46; --card-bg: #ffffff;
@@ -6190,6 +6192,21 @@ def reports_page(request: Request, start_date: str = "", end_date: str = "", rep
             
             table {{ width: 100%; border-collapse: collapse; }}
             th {{ padding: 10px; font-size: 13px; color: var(--text-muted); text-align: left; border-bottom: 2px solid var(--border-color); }}
+
+            /* Reports & Analytics only: retain a light, readable palette in Dark Mode. */
+            [data-theme="dark"] body {{ background: #f4f7fb; color: #1e293b; }}
+            [data-theme="dark"] .container,
+            [data-theme="dark"] .filter-box,
+            [data-theme="dark"] .report-card {{ background: #ffffff; color: #1e293b; }}
+            [data-theme="dark"] .filter-group label,
+            [data-theme="dark"] .report-header h3,
+            [data-theme="dark"] table td {{ color: #1e293b; }}
+            [data-theme="dark"] .filter-group input,
+            [data-theme="dark"] .filter-group select,
+            [data-theme="dark"] .filter-group select option {{ background: #ffffff; color: #1e293b; }}
+            [data-theme="dark"] .report-header p,
+            [data-theme="dark"] th {{ color: #475569; }}
+            [data-theme="dark"] .header {{ background: #0f4c81; color: #ffffff; }}
             
             {_RPT_FLAT_CSS}
             @media print {{
