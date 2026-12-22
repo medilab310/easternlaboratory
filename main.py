@@ -12,7 +12,7 @@ import hmac
 import time
 import traceback
 import uuid
-from datetime import datetime
+from datetime import timedelta, datetime
 from zoneinfo import ZoneInfo
 from urllib.parse import quote
 from typing import Optional
@@ -7530,19 +7530,24 @@ _REG_CASH_JS = """
 _REG_AGE_JS = """
 function syncAge() {
     const y = document.getElementById("ageYearsInput");
-    const baby = y.value !== "" && Number(y.value) === 0;
+    const isBaby = document.getElementById("titleSelect").value === "Baby";
+    const baby = isBaby || (y.value !== "" && Number(y.value) === 0);
+    let hint = document.getElementById("ageHint");
+    if (!hint) { hint = document.createElement("small"); hint.id = "ageHint"; hint.textContent = "Order: Years, Months, Days"; y.parentNode.after(hint); }
+    hint.style.display = baby ? "" : "none";
     ["ageMonthsInput", "ageDaysInput"].forEach(id => {
         const el = document.getElementById(id);
         el.style.display = baby || Number(el.value) > 0 ? "" : "none";
     });
 }
 document.getElementById("ageYearsInput").addEventListener("input", function () {
-    if (Number(this.value) > 0) {
+    if (Number(this.value) > 0 && document.getElementById("titleSelect").value !== "Baby") {
         document.getElementById("ageMonthsInput").value = 0;
         document.getElementById("ageDaysInput").value = 0;
     }
     syncAge();
 });
+document.getElementById("titleSelect").addEventListener("change", syncAge);
 syncAge();
 """
 
@@ -7622,6 +7627,7 @@ def add_patient_page(request: Request, saved_id: int = None, do_print: int = 0, 
 
     can_bill = user_can(request, "cashier_billing")
     success_banner = ""
+    last_card = ""
     if saved_id:
         extra = ""
         if can_bill:
@@ -7637,9 +7643,11 @@ def add_patient_page(request: Request, saved_id: int = None, do_print: int = 0, 
                 if bill:
                     change = _money(row[0]) if row else 0.0
                     extra = f'<div>Paid Rs. {bill["paid"]:,.2f} &nbsp; Due Rs. {max(bill["due"], 0):,.2f} &nbsp; Change Rs. {change:,.2f}</div>'
-                    extra += (f'<div class="cs-links"><a href="/billing/receipt/{saved_id}?autoprint=1" target="_blank">Print Bill</a>'
-                              f'<a href="/billing/whatsapp/{saved_id}" target="_blank">WhatsApp Bill</a>'
-                              f'<a href="/billing?pid={saved_id}">Due / Refund / Cancel</a></div>')
+                    last_card = (f'<div style="border:2px solid #128c4a;border-radius:10px;padding:10px;text-align:center">'
+                                 f'<b>Last saved bill #{saved_id}: {html.escape(bill["name"])}</b>'
+                                 f'<div class="cs-links"><a href="/billing/whatsapp/{saved_id}" target="_blank" style="flex-basis:100%">WhatsApp Bill</a>'
+                                 f'<a href="/billing/receipt/{saved_id}?autoprint=1" target="_blank">Print Bill</a>'
+                                 f'<a href="/billing?pid={saved_id}">Due / Refund / Cancel</a></div></div>')
                     if do_print and not pay_err:
                         extra += (f'<iframe src="/billing/receipt/{saved_id}?autoprint=1" title="Receipt" '
                                   'style="position:absolute;left:-9999px;width:400px;height:600px;border:0"></iframe>')
@@ -7706,6 +7714,8 @@ def add_patient_page(request: Request, saved_id: int = None, do_print: int = 0, 
         wrap_cls, on_submit = "reg-wrap has-cash", ""
     else:
         cash_css, cash_html, cash_js = _REG_CASH_CSS, "", ""
+    if last_card and cash_html:
+        cash_html = cash_html.replace("</aside>", last_card + "</aside>")
         save_btn = '<button type="submit" class="btn-save" id="saveBtn">Save &amp; Register Patient</button>'
         wrap_cls, on_submit = "reg-wrap", 'onsubmit="return confirmNoTests()"'
 
@@ -15990,47 +16000,78 @@ def _render_billing_due(request):
 
 
 def _render_billing_reports(request, date_from, date_to, cashier):
-    today = now_colombo().date().isoformat()
-    d1, d2 = _valid_day(date_from) or today, _valid_day(date_to) or today
+    today = now_colombo().date()
+    d1, d2 = _valid_day(date_from) or today.isoformat(), _valid_day(date_to) or today.isoformat()
     conn, cur = _billing_conn()
     try:
         due, bills = _due_rows(cur)
-        cur.execute("SELECT patient_id, kind, amount, method, cashier, paid_at FROM bill_payments ORDER BY paid_at")
-        pays = [tuple(r[i] for i in range(6)) for r in cur.fetchall()]
+        cur.execute("SELECT b.patient_id, b.kind, b.amount, b.method, b.cashier, b.paid_at, b.remarks, "
+                    "p.title, p.name, p.phone, p.is_cancelled FROM bill_payments b "
+                    "LEFT JOIN patients p ON p.id = b.patient_id ORDER BY b.paid_at, b.id")
+        pays = [tuple(r[i] for i in range(11)) for r in cur.fetchall()]
     finally:
         conn.close()
-    last, users, methods, per_user, history = {}, set(), {}, {}, []
-    names = {b["pid"]: b for b in bills}
-    for pid, kind, amount, method, user, at in pays:
-        user = user or "unknown"
+    info = {b["pid"]: b for b in bills}
+    last, seen, users, methods, rows = {}, set(), set(), {}, []
+    total = {"Bill payment": 0.0, "Due collection": 0.0, "Refund": 0.0}
+    cash_in_hand = 0.0
+    for pid, kind, amount, method, user, at, remarks, title, name, phone, cancelled in pays:
+        user, method, day = user or "unknown", method or "Cash", str(at)[:10]
         users.add(user)
-        last[pid] = str(at)[:10]
-        if not d1 <= str(at)[:10] <= d2 or (cashier and user != cashier):
+        amount = _money(amount)
+        if kind == "refund":
+            label = "Refund"
+        else:
+            label = "Due collection" if pid in seen else "Bill payment"
+            seen.add(pid)
+            last[pid] = day
+        if not d1 <= day <= d2 or (cashier and user != cashier):
             continue
-        amt = -_money(amount) if kind == "refund" else _money(amount)
-        methods[method or "Cash"] = methods.get(method or "Cash", 0) + amt
-        per_user[user] = per_user.get(user, 0) + amt
-        b = names.get(pid, {})
-        history.append(f'<tr><td>{html.escape(_fmt_dt(at))}</td><td><a href="/billing?pid={pid}">{html.escape(b.get("ref", str(pid)))}</a></td>'
-                       f'<td>{html.escape(b.get("name", "-"))}</td><td>{html.escape(user)}</td><td>{html.escape(method or "Cash")}</td><td>{amt:,.2f}</td></tr>')
-    # A sale counts only when fully paid, on the day of the final payment.
+        signed = -amount if label == "Refund" else amount
+        total[label] += amount
+        methods[method] = methods.get(method, 0) + signed
+        if method == "Cash":
+            cash_in_hand += signed
+        b = info.get(pid)
+        state = "Cancelled" if cancelled else (f'Due {b["due"]:,.2f}' if b and b["due"] > 0.005 else "Paid")
+        e = lambda v: html.escape(str(v or ""))
+        rows.append(f'<tr style="border-top:1px solid #dbe4f3"><td>{e(_fmt_dt(at))}</td>'
+                    f'<td><a href="/billing?pid={pid}">{e(_bill_ref(pid))}</a></td>'
+                    f'<td>{e(title)} {e(name)}<br><small>{e(phone)}</small></td><td><b>{label}</b><br><small>{e(method)} {e(remarks)}</small></td>'
+                    f'<td>{e(user)}</td><td>{b["net"] if b else 0:,.2f}</td><td><b>{signed:,.2f}</b></td><td>{state}</td></tr>')
     sales = sum(b["net"] for b in bills if b["status"] in ("Paid", "Overpaid")
                 and d1 <= last.get(b["pid"], b["created_raw"][:10]) <= d2)
     pending = sum(r["due"] for r in due)
-    collected = sum(per_user.values())
-    top = max(sales, collected, pending, 1)
+    net = total["Bill payment"] + total["Due collection"] - total["Refund"]
+    cards = [("Bill payments", total["Bill payment"], "#0d47a1"), ("Due collections", total["Due collection"], "#00796b"),
+             ("Refunds", total["Refund"], "#b3261e"), ("Net collected", net, "#146c2e"), ("Cash in hand", cash_in_hand, "#8a4b00")]
+    card_html = "".join(f'<div style="flex:1 1 150px;background:{c};color:#fff;border-radius:12px;padding:12px;'
+                        f'box-shadow:0 5px 0 rgba(0,0,0,.2)">{t}<div style="font-size:21px;font-weight:800">Rs. {v:,.2f}</div></div>'
+                        for t, v, c in cards)
+    y = (today - timedelta(days=1)).isoformat()
+    ranges = [("Today", today.isoformat(), today.isoformat()), ("Yesterday", y, y),
+              ("This month", today.replace(day=1).isoformat(), today.isoformat())]
+    quick = "".join(f'<a class="cb-tab" href="/billing?view=reports&amp;date_from={f}&amp;date_to={t}&amp;cashier={quote(cashier)}">{n}</a>'
+                    for n, f, t in ranges)
     opts = "".join(f'<option{" selected" if u == cashier else ""}>{html.escape(u)}</option>' for u in sorted(users))
-    inner = (f'<form method="get" action="/billing" style="display:flex;gap:8px;flex-wrap:wrap"><input type="hidden" name="view" value="reports">'
+    top = max([sales, pending] + list(methods.values()) + [1])
+    inner = ('<style>@media print{body *{visibility:hidden}#rep,#rep *{visibility:visible}#rep{position:absolute;left:0;top:0;width:100%}}</style>'
+             f'<div class="cb-tabs">{quick}</div>'
+             '<form method="get" action="/billing" style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0"><input type="hidden" name="view" value="reports">'
              f'<input type="date" name="date_from" value="{d1}"><input type="date" name="date_to" value="{d2}">'
-             f'<select name="cashier"><option value="">All users</option>{opts}</select><button>Show report</button></form>'
+             f'<select name="cashier"><option value="">All users</option>{opts}</select><button>Show report</button>'
+             '<button type="button" onclick="window.print()">Print report</button></form>'
+             f'<div id="rep"><h3>{html.escape(cashier or "All users")}: {d1} to {d2}</h3>'
+             f'<div style="display:flex;gap:10px;flex-wrap:wrap">{card_html}</div>'
              + _bar("Sales (fully paid bills, all users)", sales, top, "#146c2e")
-             + _bar("Money collected" + (f" by {html.escape(cashier)}" if cashier else ""), collected, top)
-             + _bar("Due balance now (all bills, not in sales)", pending, top, "#b3261e")
-             + "<h3>By user</h3>" + "".join(_bar(html.escape(k), v, top) for k, v in per_user.items())
-             + "<h3>By payment method</h3>" + "".join(_bar(html.escape(k), v, top, "#c77700") for k, v in methods.items())
-             + '<h3>Payment history</h3><div style="overflow-x:auto"><table style="width:100%;text-align:left" cellpadding="6"><tr><th>Time</th><th>Ref</th><th>Patient</th>'
-             '<th>User</th><th>Method</th><th>Rs.</th></tr>' + "".join(reversed(history)) + "</table></div>")
-    return _billing_page_shell("Cashier Reports", "Sales, dues and each user's collections", "reports", inner)
+             + _bar("Due balance now (all users)", pending, top, "#b3261e")
+             + "".join(_bar(html.escape(k), v, top, "#c77700") for k, v in methods.items())
+             + '<input placeholder="Search patient, phone or ref" style="width:100%;height:40px;padding:0 10px;margin-top:8px" '
+             'oninput="for(const t of document.querySelectorAll(\'#hist tbody tr\'))t.hidden=!t.textContent.toLowerCase().includes(this.value.toLowerCase())">'
+             f'<h3>History ({len(rows)})</h3><div style="overflow-x:auto"><table id="hist" style="width:100%;text-align:left;border-collapse:collapse" cellpadding="7">'
+             '<thead><tr><th>Time</th><th>Ref</th><th>Patient</th><th>Type</th><th>User</th><th>Bill Rs.</th><th>Amount Rs.</th><th>Status now</th></tr></thead><tbody>'
+             + ("".join(reversed(rows)) or '<tr><td colspan="8">No payments in this period.</td></tr>') + "</tbody></table></div></div>")
+    return _billing_page_shell("Cashier Reports", "Each user's payments, due collections and refunds", "reports", inner)
 
 
 @app.get("/billing", response_class=HTMLResponse)
