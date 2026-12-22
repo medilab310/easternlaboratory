@@ -7384,8 +7384,188 @@ def build_doctor_center_fields(cursor, current_doctor, current_center,
 
 
 
+# ---- Register Patient: cashier panel (right side of the registration form) ----
+_REG_CASH_CSS = """
+.reg-col { display:grid; gap:12px; min-width:0; }
+.reg-col .reg-right { position:static; max-width:none; order:0; justify-self:stretch; }
+.reg-col #pkgList { display:flex; flex-wrap:wrap; max-height:140px; }
+.reg-col .pk-card { flex:1 1 200px; }
+.reg-wrap.has-cash { grid-template-columns:minmax(0,820px) minmax(0,420px); }
+.reg-wrap:not(.has-cash) { grid-template-columns:minmax(0,880px); }
+.cash { position:sticky; top:12px; display:grid; gap:10px; background:var(--card,#fff); color:var(--text,#12296b); border:1px solid var(--border,#e3eaf6); border-radius:14px; padding:14px 16px; box-shadow:var(--shadow,0 6px 20px rgba(13,71,161,.1)); }
+.cash h3 { margin:0; font-size:16px; color:var(--primary,#0d47a1); }
+.cash label { display:grid; gap:3px; font-size:12px; font-weight:800; margin:0; }
+.cash input, .cash select { width:100%; box-sizing:border-box; height:42px; margin:0; padding:0 10px; border:1px solid var(--border,#cbd5e1); border-radius:9px; font:inherit; font-size:15px; background:var(--card,#fff); color:var(--text,#12296b); }
+.cash .two { display:grid; grid-template-columns:1fr 1fr; gap:8px; align-items:end; }
+.cash button, .cs-btn { height:42px; width:100%; margin:0; border-radius:9px; border:1px solid var(--primary,#0d47a1); background:var(--card,#fff); color:var(--primary,#0d47a1); font:inherit; font-weight:800; font-size:13px; cursor:pointer; }
+.cash button.main { background:#146c2e; border-color:#146c2e; color:#fff; height:48px; font-size:15px; }
+.cash .net { background:var(--primary,#0d47a1); color:#fff; border-radius:10px; padding:10px 14px; }
+[data-theme="dark"] .cash .net { color:#0b1437; }
+.cash .net b { display:block; font-size:28px; }
+.cash .paid-before { background:#fff3e0; color:#8a4b00; border:1px solid #e68a00; border-radius:8px; padding:7px 10px; font-size:13px; }
+.cash .result { border-radius:8px; padding:9px 12px; font-weight:800; }
+.cash .result b { font-size:24px; display:block; }
+.cash .result.due { background:#fde3e1; color:#b3261e; }
+.cash .result.change { background:#dcf2e1; color:#146c2e; }
+.cs-links { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin-top:8px; }
+.cs-links a { padding:5px 12px; border-radius:6px; background:#155724; color:#fff; text-decoration:none; font-size:13px; }
+@media (max-width:1100px) { .reg-wrap.has-cash { grid-template-columns:minmax(0,880px); } .cash { position:static; } }
+"""
+
+_REG_CASH_HTML = """
+<aside class="cash">
+  <h3>Cashier payment</h3>
+  <div class="net">Net amount<b id="csNet">Rs. 0.00</b><small id="csSub"></small></div>
+  <div class="two">
+    <label>Discount type<select name="disc_mode" id="csMode"><option value="rs">Rupees (Rs.)</option><option value="pc">Percentage (%)</option></select></label>
+    <label>Discount value<input type="number" name="disc_value" id="csDisc" min="0" step="0.01" placeholder="0" inputmode="decimal"></label>
+  </div>
+  <div class="paid-before">Already paid (earlier payments): <b>Rs. 0.00</b></div>
+  <div class="two">
+    <label>Cash received now<input type="number" name="cash_received" id="csCash" min="0" step="0.01" placeholder="0.00" inputmode="decimal"></label>
+    <button type="button" id="csFull">Pay full amount</button>
+  </div>
+  <div class="result due" id="csResult"></div>
+  <div class="two">
+    <label>Payment method<select name="pay_method" id="csMethod"><option>Cash</option><option>Card</option><option>Bank Transfer</option></select></label>
+    <label>Remarks<input type="text" name="remarks" maxlength="200"></label>
+  </div>
+  <input type="hidden" name="do_print" id="csPrintFlag" value="">
+  <button type="submit" class="main" id="saveBtn" data-print="1">Save + Print Bill (F10)</button>
+  <div class="two">
+    <button type="submit" data-print="">Save without printing</button>
+    <button type="button" id="csClear">Clear (F9)</button>
+  </div>
+</aside>
+"""
+
+_REG_CASH_JS = """
+(function () {
+    const $ = id => document.getElementById(id);
+    const form = $("regForm");
+    const money = v => "Rs. " + v.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    const num = id => Math.max(0, parseFloat($(id).value) || 0);
+    let net = 0, gross = 0, full = false;
+
+    // Same rule the server uses: single tests at list price, then packages.
+    function total() {
+        const price = {}, seen = new Set();
+        let sum = 0;
+        document.querySelectorAll('#testContainer input[name="test_ids"]').forEach(cb => {
+            price[cb.value] = parseFloat(cb.closest(".test-item").dataset.price) || 0;
+            if (cb.checked) { seen.add(cb.value); sum += price[cb.value]; }
+        });
+        document.querySelectorAll('input[name="package_ids"]:checked').forEach(cb => {
+            const card = cb.closest("[data-pkg-tests]");
+            let list = 0, added = 0;
+            JSON.parse(card.dataset.pkgTests || "[]").forEach(t => {
+                const id = String(t.id);
+                if (!seen.has(id)) { seen.add(id); list += price[id] || 0; added++; }
+            });
+            if (added) sum += card.dataset.pkgPrice === "" ? list : parseFloat(card.dataset.pkgPrice);
+        });
+        return Math.round(sum * 100) / 100;
+    }
+
+    function calc() {
+        gross = total();
+        const v = num("csDisc");
+        const disc = Math.round(($("csMode").value === "pc" ? gross * Math.min(v, 100) / 100 : Math.min(v, gross)) * 100) / 100;
+        net = Math.round((gross - disc) * 100) / 100;
+        if (full) $("csCash").value = net.toFixed(2);
+        const diff = Math.round((num("csCash") - net) * 100) / 100;
+        $("csNet").textContent = money(net);
+        $("csSub").textContent = "Total " + money(gross) + ", discount " + money(disc);
+        const box = $("csResult");
+        box.className = "result " + (diff < 0 ? "due" : "change");
+        const isCash = $("csMethod").value === "Cash";
+        box.innerHTML = "";
+        box.append(diff < 0 ? "Balance due" : (diff > 0 ? (isCash ? "Return change to customer" : "Extra amount will not be charged") : "Fully paid"));
+        const b = document.createElement("b");
+        b.textContent = money(Math.abs(diff));
+        box.append(b);
+    }
+
+    $("csFull").onclick = () => { full = true; calc(); };
+    $("csCash").addEventListener("input", () => { full = false; calc(); });
+    ["csDisc", "csMode", "csMethod"].forEach(id => $(id).addEventListener("input", calc));
+    // Ticks can also be removed with the x buttons / Clear / Enter key.
+    new MutationObserver(calc).observe($("selList"), {childList: true});
+    $("csClear").onclick = () => { location.href = "/add-patient"; };
+    document.addEventListener("keydown", e => {
+        if (e.key === "F10") { e.preventDefault(); form.requestSubmit($("saveBtn")); }
+        if (e.key === "F9") { e.preventDefault(); $("csClear").click(); }
+    });
+    let sending = false;
+    form.onsubmit = e => {
+        if (sending || !confirmNoTests()) return false;
+        calc();
+        const due = net - num("csCash");
+        if (due > 0.005 && !confirm("Save with balance due " + money(due) + "?")) return false;
+        $("csPrintFlag").value = (e.submitter && e.submitter.dataset.print) || "";
+        sending = true;
+        return true;
+    };
+    calc();
+})();
+"""
+
+# Age: ask for years; months / days appear only for babies (years = 0).
+_REG_AGE_JS = """
+function syncAge() {
+    const y = document.getElementById("ageYearsInput");
+    const baby = y.value !== "" && Number(y.value) === 0;
+    ["ageMonthsInput", "ageDaysInput"].forEach(id => {
+        const el = document.getElementById(id);
+        el.style.display = baby || Number(el.value) > 0 ? "" : "none";
+    });
+}
+document.getElementById("ageYearsInput").addEventListener("input", function () {
+    if (Number(this.value) > 0) {
+        document.getElementById("ageMonthsInput").value = 0;
+        document.getElementById("ageDaysInput").value = 0;
+    }
+    syncAge();
+});
+syncAge();
+"""
+
+
+def _register_payment(request: Request, pid: int, form_data) -> None:
+    """Save the discount and first payment taken on the registration screen."""
+    conn, cur = _billing_conn()
+    try:
+        bill = _bill_load(cur, pid)
+        if not bill or bill["gross"] <= 0:
+            return
+        value = max(_money(form_data.get("disc_value")), 0.0)
+        if form_data.get("disc_mode") == "pc":
+            discount = round(bill["gross"] * min(value, 100.0) / 100.0, 2)
+        else:
+            discount = min(value, bill["gross"])
+        method = str(form_data.get("pay_method") or "Cash")
+        if method not in _BILLING_METHODS:
+            method = "Cash"
+        remarks = " ".join(str(form_data.get("remarks") or "").split())[:200]
+        user, now_iso = _billing_user(request), now_colombo().isoformat(timespec="seconds")
+        if discount > 0.004:
+            _bill_save_discount(cur, pid, discount, "", user, now_iso)
+        tendered = max(_money(form_data.get("cash_received")), 0.0)
+        applied = round(min(tendered, max(bill["gross"] - discount, 0.0)), 2)
+        if applied > 0.005:
+            change = round(tendered - applied, 2) if method == "Cash" else 0.0
+            if method != "Cash":
+                tendered = applied
+            cur.execute("INSERT INTO bill_payments (patient_id, kind, amount, tendered, change_given, method, "
+                        "remarks, cashier, paid_at) VALUES (?, 'payment', ?, ?, ?, ?, ?, ?, ?)",
+                        (pid, applied, tendered, change, method, remarks, user, now_iso))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 @app.get("/add-patient", response_class=HTMLResponse)
-def add_patient_page(request: Request, saved_id: int = None):
+def add_patient_page(request: Request, saved_id: int = None, do_print: int = 0, pay_err: int = 0):
     current_user = get_current_user(request)
     if not user_has_access(current_user, "add_patient"):
         return render_locked_page("Add Patient")
@@ -7424,14 +7604,34 @@ def add_patient_page(request: Request, saved_id: int = None):
 
     conn.close()
 
+    can_bill = user_can(request, "cashier_billing")
     success_banner = ""
     if saved_id:
-        success_banner = f"""
-        <div class="ok-banner">
-            ✓ Patient Saved Successfully! Reference No: #{saved_id}
-            {('<a href="/billing?pid=' + str(saved_id) + '" style="display:inline-block;margin-left:12px;padding:4px 12px;border-radius:5px;background:#155724;color:#fff;text-decoration:none;font-size:13px;">Go to Billing &rarr;</a>') if user_can(request, "cashier_billing") else ""}
-        </div>
-        """
+        extra = ""
+        if can_bill:
+            try:
+                bconn, bcur = _billing_conn()
+                try:
+                    bill = _bill_load(bcur, saved_id)
+                    bcur.execute("SELECT COALESCE(change_given, 0) FROM bill_payments WHERE patient_id = ? "
+                                 "ORDER BY id DESC LIMIT 1", (saved_id,))
+                    row = bcur.fetchone()
+                finally:
+                    bconn.close()
+                if bill:
+                    change = _money(row[0]) if row else 0.0
+                    extra = f'<div>Paid Rs. {bill["paid"]:,.2f} &nbsp; Due Rs. {max(bill["due"], 0):,.2f} &nbsp; Change Rs. {change:,.2f}</div>'
+                    extra += (f'<div class="cs-links"><a href="/billing/receipt/{saved_id}?autoprint=1" target="_blank">Print Bill</a>'
+                              f'<a href="/billing/whatsapp/{saved_id}" target="_blank">WhatsApp Bill</a>'
+                              f'<a href="/billing?pid={saved_id}">Due / Refund / Cancel</a></div>')
+                    if do_print and not pay_err:
+                        extra += (f'<iframe src="/billing/receipt/{saved_id}?autoprint=1" title="Receipt" '
+                                  'style="position:absolute;left:-9999px;width:400px;height:600px;border:0"></iframe>')
+            except Exception as _bill_err:
+                print("REGISTRATION BILL BANNER ERROR:", _bill_err)
+        if pay_err:
+            extra += '<div style="color:#b91c1c">Payment was NOT saved. Do not register again - open the bill and take the payment there.</div>'
+        success_banner = f'<div class="ok-banner">&#10003; Patient Saved Successfully! Reference No: #{saved_id}{extra}</div>'
 
     # Generate Doctors Options dynamically
     doctor_options = '<option value="None">-- None --</option>'
@@ -7450,7 +7650,7 @@ def add_patient_page(request: Request, saved_id: int = None):
         center_options = '<option value="Main Branch">Main Branch</option>'
 
     test_checkboxes = "".join([f"""
-        <label class="test-item" data-name="{html.escape((str(t[1]) + ' ' + str(t[3] or '')).lower(), quote=True)}" data-label="{html.escape(t[1])}" style="display: flex; align-items: center; gap: 10px; margin-bottom: 6px; font-weight: normal; cursor: pointer; font-size: 14px;">
+        <label class="test-item" data-name="{html.escape((str(t[1]) + ' ' + str(t[3] or '')).lower(), quote=True)}" data-label="{html.escape(t[1])}" data-price="{float(t[2] or 0)}" style="display: flex; align-items: center; gap: 10px; margin-bottom: 6px; font-weight: normal; cursor: pointer; font-size: 14px;">
             <input type="checkbox" name="test_ids" value="{t[0]}" style="width: 16px; height: 16px; accent-color: #0f4c81;"> <span>{html.escape(str(t[1]))}</span>
             <span class="tcode">{html.escape(str(t[3] or '').strip())}</span>
         </label>
@@ -7469,7 +7669,7 @@ def add_patient_page(request: Request, saved_id: int = None):
         search_blob = html.escape((p["name"] + " " + test_names).lower(), quote=True)
         price_txt = (" &middot; Rs. " + format(float(p["price"]), ",.2f")) if p.get("price") is not None else ""
         pkg_rows += f"""
-        <label class="pk-card" data-name="{search_blob}" data-label="{html.escape(p['name'], quote=True)}" data-pkg-tests="{payload}" title="{html.escape(test_names, quote=True)}">
+        <label class="pk-card" data-name="{search_blob}" data-label="{html.escape(p['name'], quote=True)}" data-pkg-tests="{payload}" data-pkg-price="{'' if p.get('price') is None else float(p['price'])}" title="{html.escape(test_names, quote=True)}">
             <input type="checkbox" name="package_ids" value="{p['id']}" form="regForm">
             <span class="pk-main"><b>{html.escape(p['name'])}</b><small>{len(p['tests'])} test{'s' if len(p['tests']) != 1 else ''}{price_txt}</small></span>
             <span class="pk-tick">&#10003;</span>
@@ -7484,6 +7684,14 @@ def add_patient_page(request: Request, saved_id: int = None):
         '<div class="pk-hint">Tick a package to add all its tests to this patient.</div>'
         + pkg_search + '<div id="pkgList">' + pkg_rows + '</div></aside>'
     )
+
+    if can_bill:
+        cash_css, cash_html, cash_js, save_btn = _REG_CASH_CSS, _REG_CASH_HTML, _REG_CASH_JS, ""
+        wrap_cls, on_submit = "reg-wrap has-cash", ""
+    else:
+        cash_css, cash_html, cash_js = _REG_CASH_CSS, "", ""
+        save_btn = '<button type="submit" class="btn-save" id="saveBtn">Save &amp; Register Patient</button>'
+        wrap_cls, on_submit = "reg-wrap", 'onsubmit="return confirmNoTests()"'
 
     return f"""
     <!DOCTYPE html>
@@ -7687,11 +7895,13 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
     .reg-grid .span2 {{ grid-column: auto; }}
     .test-box {{ grid-template-columns: 1fr; }}
 }}
+{cash_css}
         </style>
     </head>
     <body>
-        <div class="reg-wrap">
-        <div class="reg-spacer"></div>
+        <form id="regForm" class="{wrap_cls}" action="/add-patient" method="post" {on_submit}>
+        <div class="reg-col">
+        {package_box_html}
         <div class="form-card">
             <a href="/dashboard" class="back-link">&larr; Back to Dashboard</a>
             <h2>
@@ -7699,7 +7909,6 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
                 <span class="ref-badge">Ref No: #{next_id}</span>
             </h2>
             {success_banner}
-            <form id="regForm" action="/add-patient" method="post" onsubmit="return confirmNoTests()">
                 <div class="reg-grid">
                     <div style="display:grid; grid-template-columns:135px minmax(0,1fr); gap:10px;">
                     <div class="form-group">
@@ -7729,9 +7938,9 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
                     </div>
                     <div class="phone-status-row"><span id="phoneLookupStatus"></span></div>
                     <div class="form-group">
-                        <label>Age (Y / M / D):</label>
+                        <label>Age (years):</label>
                         <div class="age-row">
-                            <input type="number" name="age_years" id="ageYearsInput" min="0" value="0" placeholder="Years" title="Years">
+                            <input type="number" name="age_years" id="ageYearsInput" min="0" value="" placeholder="Years" title="Years">
                             <input type="number" name="age_months" id="ageMonthsInput" min="0" max="11" value="0" placeholder="Months" title="Months">
                             <input type="number" name="age_days" id="ageDaysInput" min="0" max="30" value="0" placeholder="Days" title="Days">
                         </div>
@@ -7770,11 +7979,11 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
                     </div>
                 </div>
 
-                <button type="submit" class="btn-save" id="saveBtn">Save & Register Patient</button>
-            </form>
+                {save_btn}
         </div>
-        {package_box_html}
         </div>
+        {cash_html}
+        </form>
 
         <script>
             function autoSelectGender() {{
@@ -7830,6 +8039,7 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
                         const centerSel = document.getElementById("centerSelect");
                         if ([...centerSel.options].some(o => o.value === data.collecting_center)) centerSel.value = data.collecting_center;
                     }}
+                    syncAge();
                     status.textContent = "Returning patient (" + (data.visits || 1) + " previous visit" + ((data.visits || 1) > 1 ? "s" : "") + ") - details auto-filled. You can still edit them.";
                     status.style.color = "#15803d";
                 }} catch (err) {{
@@ -8010,6 +8220,8 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
                 autoSelectGender(); updateSelected();
                 if (window.innerWidth > 900) {{ const f = document.getElementById("manualBillInput"); if (f) f.focus(); }}
             }};
+{_REG_AGE_JS}
+{cash_js}
         </script>
     </body>
     </html>
@@ -8057,9 +8269,9 @@ async def add_patient_post(request: Request):
         """, (
             form_data.get("title"),
             form_data.get("name"),
-            form_data.get("age_years", 0),
-            form_data.get("age_months", 0),
-            form_data.get("age_days", 0),
+            form_data.get("age_years") or 0,
+            form_data.get("age_months") or 0,
+            form_data.get("age_days") or 0,
             form_data.get("gender"),
             form_data.get("phone"),
             _resolve_doctor_value(form_data.get("doctor"), form_data.get("doctor_manual")),
@@ -8128,9 +8340,21 @@ async def add_patient_post(request: Request):
 
         conn.commit()
         conn.close()
-        
+
+        # The patient is already saved here, so a billing problem must not
+        # look like a failed registration (that would create duplicates).
+        query = f"saved_id={patient_id}"
+        if user_can(request, "cashier_billing"):
+            try:
+                _register_payment(request, patient_id, form_data)
+                if form_data.get("do_print"):
+                    query += "&do_print=1"
+            except Exception as pay_error:
+                print("REGISTRATION PAYMENT ERROR:", pay_error)
+                query += "&pay_err=1"
+
         # Save වූ පසු අදාළ ID එක සමඟ නැවතත් මෙම පේජ් එකටම පැමිණේ
-        return RedirectResponse(url=f"/add-patient?saved_id={patient_id}", status_code=303)
+        return RedirectResponse(url=f"/add-patient?{query}", status_code=303)
 
     except Exception as e:
         print("ERROR IN ADD PATIENT:", str(e))
