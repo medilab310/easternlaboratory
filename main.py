@@ -12914,7 +12914,7 @@ def test_entry_page(patient_id: int, test_id: int):
     conn.close()
 
     patient_edit_html = f"""
-    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:8px 12px; margin-bottom:10px; max-width:980px;">
+    <div class="patient-edit-card" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px 16px; margin-bottom:10px; width:100%; max-width:none;">
         <div style="font-size:11.5px; font-weight:700; color:#0f4c81; margin-bottom:6px; text-transform:uppercase; letter-spacing:0.4px;">
             <i class="fa-solid fa-user-pen"></i> Patient Details
         </div>
@@ -12945,7 +12945,7 @@ def test_entry_page(patient_id: int, test_id: int):
                         <option value="Female" {"selected" if p_gender == "Female" else ""}>Female</option>
                     </select>
                 </div>
-                <div style="flex:3 1 390px; min-width:390px; max-width:none;">
+                <div class="patient-age-field" style="flex:4 1 460px; min-width: min(100%, 460px); max-width:none;">
                     <label style="display:block; font-size:11px; font-weight:600; color:#475569; margin-bottom:4px;">Age (Years / Months / Days) &mdash; currently: <b>{html.escape(p_age_display)}</b></label>
                     <div style="display:flex; gap:10px; width:100%;">
                         <input type="number" name="patient_age_years" min="0" value="{p_age_years}" title="Years" placeholder="Years" style="flex:1 1 0; min-width:0; width:0; padding:7px 8px; border:1px solid #cbd5e1; border-radius:5px; font-size:14px; box-sizing:border-box; text-align:center;">
@@ -12995,6 +12995,56 @@ def test_entry_page(patient_id: int, test_id: int):
 
             .btn-report {{ background: linear-gradient(135deg, #0f4c81 0%, #0c3c68 100%); color: white; border: none; padding: 8px 16px; font-size: 13px; border-radius: 6px; cursor: pointer; font-weight: 600; text-decoration: none; display: inline-block; box-shadow: 0 2px 5px rgba(15, 76, 129, 0.2); transition: all 0.2s ease; }}
             .btn-report:hover {{ background: linear-gradient(135deg, #0c3c68 0%, #092c4e 100%); transform: translateY(-1px); }}
+
+            /* Result Entry: patient editor spacing and readable theme colors */
+            .patient-edit-card {{ width:100%; max-width:none; }}
+            .patient-age-field {{ flex:4 1 460px; min-width:min(100%, 460px); }}
+            .patient-age-field > div {{ gap:12px !important; }}
+            .patient-age-field input {{ min-height:36px; }}
+            @media (max-width:700px) {{
+                .patient-age-field {{ flex:1 1 100%; min-width:100%; }}
+            }}
+            [data-theme="dark"] .patient-edit-card {{
+                background:#172338 !important;
+                border-color:#34445d !important;
+                color:#e5edf8 !important;
+            }}
+            [data-theme="dark"] .patient-edit-card > div:first-child {{
+                color:#93c5fd !important;
+            }}
+            [data-theme="dark"] .patient-edit-card label {{
+                color:#cbd5e1 !important;
+            }}
+            [data-theme="dark"] .patient-edit-card input,
+            [data-theme="dark"] .patient-edit-card select,
+            [data-theme="dark"] .patient-edit-card textarea {{
+                background:#0f1b2e !important;
+                color:#f1f5f9 !important;
+                border-color:#52647e !important;
+                color-scheme:dark;
+            }}
+            [data-theme="dark"] .patient-edit-card input::placeholder {{
+                color:#94a3b8 !important;
+            }}
+            [data-theme="dark"] .patient-edit-card select option {{
+                background:#172338;
+                color:#f1f5f9;
+            }}
+            [data-theme="dark"] .patient-edit-card button[type="submit"] {{
+                color:#fff !important;
+            }}
+            [data-theme="dark"] .container {{
+                background:#111c2e !important;
+                color:#e5edf8 !important;
+                border:1px solid #34445d;
+            }}
+            [data-theme="dark"] .container h2 {{
+                color:#f1f5f9 !important;
+                border-bottom-color:#34445d !important;
+            }}
+            [data-theme="dark"] .container .back-link {{
+                color:#93c5fd !important;
+            }}
 
             /* Modern Alert Box */
             .locked-banner {{ background: #fffbeb; color: #b45309; padding: 14px 16px; border-radius: 6px; font-size: 13px; text-align: center; margin-top: 15px; border: 1px solid #fde68a; border-left: 4px solid #f59e0b; font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,0.02); }}
