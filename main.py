@@ -15512,6 +15512,19 @@ _BILLING_JS = r"""
     if (c.due <= 0.005 && Math.abs(c.disc - b.discount) < 0.005) { toast('Nothing to save - the bill is fully paid.', 'ok'); if (printAfter) printBill(); return; }
     if (c.due <= 0.005) c.cash = 0;
     if (c.due > 0.005 && c.cash <= 0.005 && !window.confirm('No cash received.\nSave this bill as DUE (Rs. ' + fmt(c.due) + ')?')) return;
+    if (c.cash > 0.005) {
+      var methodName = $('cbMethod').value || 'Cash';
+      var appliedAmount = Math.min(c.cash, c.due);
+      var remainingDue = Math.max(0, c.due - appliedAmount);
+      var confirmText = 'Confirm payment\n\nBill: ' + b.ref +
+        '\nPatient: ' + (b.name || '') +
+        '\nPayment method: ' + methodName +
+        '\nAmount to record: Rs. ' + fmt(appliedAmount) +
+        (methodName === 'Cash' && c.cash > appliedAmount ? '\nChange to return: Rs. ' + fmt(c.cash - appliedAmount) : '') +
+        '\nBalance after payment: Rs. ' + fmt(remainingDue) +
+        '\n\nContinue and save this payment?';
+      if (!window.confirm(confirmText)) return;
+    }
     S.busy = true; $('btnSave').disabled = true;
     var w = printAfter ? openBlank() : null;
     post('/api/billing/pay', { patient_id: b.pid, discount: c.disc, tendered: c.cash, method: $('cbMethod').value, remarks: $('cbRemarks').value }).then(function (d) {
@@ -15521,6 +15534,11 @@ _BILLING_JS = r"""
       $('cbDisc').value = d.bill.discount > 0 ? (S.mode === 'pct' ? r2(d.bill.discount / d.bill.gross * 100) : d.bill.discount.toFixed(2)) : '';
       $('cbRemarks').value = ''; resetCash(); renderAll(); toast(d.message, 'ok');
       if (printAfter) goReceipt(w, d.payment_id);
+    }).catch(function () {
+      S.busy = false;
+      if (w) { try { w.close(); } catch (e) {} }
+      renderPay();
+      toast('Payment could not be saved because the server connection failed. Please check the bill before trying again.', 'err');
     });
   }
 
@@ -20450,15 +20468,27 @@ def sales_analytics_page(
                 f'<tr><th colspan="4" class="amt">Commission ({rate:.1f}%)</th><th class="amt">{total * rate / 100.0:,.2f}</th></tr>'
                 '</tbody></table></section>')
         if sections:
-            doctor_copy_btn = ('<button type="button" class="btn-primary" onclick="document.body.classList.add(\'doc-copy\'); window.print()">'
+            doctor_copy_btn = ('<button type="button" class="btn-primary" onclick="printDoctorCommissionCopy()">'
                                '🖨️ Print Doctor Copy</button>')
+            # Print the doctor copy in a clean, isolated document. The previous
+            # body-visibility approach could leave the print preview blank in
+            # some browsers because the report was hidden inside the main page.
             doctor_copy_html = (
-                '<style>#docCopy{display:none}@media print{body.doc-copy>*{display:none!important}'
-                'body.doc-copy>#docCopy{display:block!important;color:#000}#docCopy section{break-after:page}'
-                '#docCopy section:last-child{break-after:auto}#docCopy table{width:100%;border-collapse:collapse;font-size:12px}'
-                '#docCopy th,#docCopy td{border:1px solid #999;padding:5px;text-align:left}#docCopy .amt{text-align:right}}</style>'
-                f'<div id="docCopy">{sections}</div>'
-                '<script>addEventListener("afterprint",function(){document.body.classList.remove("doc-copy")})</script>')
+                '<div id="docCopy" style="display:none">' + sections + '</div>'
+                '<script>'
+                'function printDoctorCommissionCopy(){'
+                'var source=document.getElementById("docCopy");'
+                'if(!source||!source.innerHTML.trim()){alert("No doctor commission data available to print.");return;}'
+                'var w=window.open("","_blank","width=1100,height=800");'
+                'if(!w){alert("Please allow pop-ups to print the doctor commission report.");return;}'
+                'w.document.open();'
+                'w.document.write("<!doctype html><html><head><title>Doctor Commission Report</title>"+'
+                '"<style>body{font-family:Arial,sans-serif;color:#111;margin:18mm}h2{text-align:center;font-size:18px;margin:0 0 12px}h2:not(:first-child){margin-top:24px}p{font-size:13px}table{width:100%;border-collapse:collapse;font-size:12px;margin-top:10px}th,td{border:1px solid #999;padding:6px;text-align:left}th{background:#eef2f7}.amt{text-align:right}section{break-after:page;page-break-after:always}section:last-child{break-after:auto;page-break-after:auto}@page{size:A4 portrait;margin:12mm}</style>"+'
+                '"</head><body>"+source.innerHTML+"</body></html>");'
+                'w.document.close();'
+                'w.onload=function(){w.focus();w.print();};'
+                '}'
+                '</script>')
 
     elif view == "center":
         table_title = "Center-wise Detailed Sales & Billing"
