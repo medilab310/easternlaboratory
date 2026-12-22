@@ -4442,13 +4442,12 @@ def dashboard(request: Request):
     if _shell_can(user, "reports", "can_view_reports"):
         try:
             cursor.execute(
-                "SELECT COALESCE(SUM(" + _OS_SALES_PRICE + "), 0) FROM patients p "
-                "JOIN patient_assigned_tests pat ON pat.patient_id = p.id "
-                "JOIN tests t ON t.id = pat.test_id "
-                "WHERE substr(p.created_at, 1, 10) = ? AND (p.is_cancelled IS NULL OR p.is_cancelled = 0)",
+                "SELECT id FROM patients WHERE substr(created_at, 1, 10) = ? "
+                "AND (is_cancelled IS NULL OR is_cancelled = 0)",
                 (today.isoformat(),),
             )
-            today_revenue = float(cursor.fetchone()[0] or 0)
+            bills, _ = _real_sales([r[0] for r in cursor.fetchall()])
+            today_revenue = float(sum(x["real"] for x in bills.values()))
         except Exception:
             today_revenue = None
 
@@ -4522,7 +4521,7 @@ def dashboard(request: Request):
         {"label": "Pending Reports", "value": str(pending_reports), "sub": "patients awaiting results", "tone": "warn", "icon": "fa-hourglass-half"},
     ]
     if today_revenue is not None:
-        status_slides.append({"label": "Today's Revenue", "value": f"Rs. {today_revenue:,.0f}", "sub": "billed today (cancelled bills excluded)", "tone": "ok", "icon": "fa-sack-dollar"})
+        status_slides.append({"label": "Today's Revenue", "value": f"Rs. {today_revenue:,.0f}", "sub": "real sale from today's bills (due not included)", "tone": "ok", "icon": "fa-sack-dollar"})
 
     recent_rows = ""
     if recent_patients:
@@ -5738,7 +5737,12 @@ def _render_test_count_page(request: Request):
                 "date": created[:10], "time": created[11:16],
                 "doctor": str(r[13] or ""), "center": str(r[14] or ""), "done": int(r[15] or 0),
             })
+        bills, out_cost = _real_sales({r["pid"] for r in rows})
+        for r in rows:
+            ratio = bills.get(r["pid"], {}).get("ratio", 0.0)
+            r["price"] = r["price"] * ratio - out_cost.get((r["pid"], r["tid"]), 0.0)
     except Exception as exc:
+        rows = []
         error = str(exc)
     finally:
         conn.close()
@@ -5911,7 +5915,7 @@ table.dt{width:100%;border-collapse:collapse;font-size:13px;}
  function kpis(){
   var top=LIST.slice().sort(function(a,b){return b.rows.length-a.rows.length;})[0];
   var pts=new Set(ROWS.map(function(r){return r.pid;})).size;
-  $('kpis').innerHTML=[['Tests performed',totalCount,''],['Different tests',LIST.length,''],['Patients',pts,''],['Revenue (LKR)',money(totalRev),''],['Most performed',top?esc(top.name):'-',top?top.rows.length+' times':'']]
+  $('kpis').innerHTML=[['Tests performed',totalCount,''],['Different tests',LIST.length,''],['Patients',pts,''],['Real Sale (LKR)',money(totalRev),''],['Most performed',top?esc(top.name):'-',top?top.rows.length+' times':'']]
    .map(function(k){return '<div class="card3d kpi"><span>'+k[0]+'</span><b>'+k[1]+'</b>'+(k[2]?'<small>'+k[2]+'</small>':'')+'</div>';}).join('');
  }
  function visible(){
@@ -5931,7 +5935,7 @@ table.dt{width:100%;border-collapse:collapse;font-size:13px;}
   $('items').innerHTML=h;
   Array.prototype.forEach.call($('items').querySelectorAll('.it'),function(b){b.onclick=function(){var t=b.getAttribute('data-t');sel=t==='all'?'all':Number(t);dq='';renderList();renderDetail();};});
  }
- var COLS=[['date','Date'],['ref','Invoice / Lab No'],['patient','Patient'],['age','Age / Sex'],['doctor','Doctor'],['center','Center'],['price','Price (LKR)','r'],['done','Status']];
+ var COLS=[['date','Date'],['ref','Invoice / Lab No'],['patient','Patient'],['age','Age / Sex'],['doctor','Doctor'],['center','Center'],['price','Real Sale (LKR)','r'],['done','Status']];
  function currentRows(){
   var rs=sel==='all'?visible().reduce(function(a,g){return a.concat(g.rows);},[]):(G[sel]?G[sel].rows:[]);
   if(sel==='all'&&!$('q').value&&!$('dept').value)rs=ROWS;
@@ -5948,7 +5952,7 @@ table.dt{width:100%;border-collapse:collapse;font-size:13px;}
   var dk=Object.keys(days).sort(), mx=Math.max.apply(null,dk.map(function(k){return days[k];}).concat([1]));
   var title=one?esc(g.name):'All tests', sub=one?((g.code?esc(g.code)+' &middot; ':'')+esc(g.dept)):(visible().length+' tests listed');
   var h='<div class="dh"><div><h2>'+title+'</h2><small>'+sub+'</small></div><div class="noprint" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn gray" id="bPd" type="button"><i class="fa-solid fa-print"></i> Print</button><button class="btn green" id="bCsv" type="button"><i class="fa-solid fa-file-csv"></i> Export CSV</button></div></div>';
-  h+='<div class="mini"><div><b>'+shown.length+'</b><span>Times performed</span></div><div><b>'+money(rev)+'</b><span>Revenue (LKR)</span></div><div><b>'+(shown.length?money(rev/shown.length):'0.00')+'</b><span>Average price</span></div><div><b>'+done+' / '+(shown.length-done)+'</b><span>Reported / Pending</span></div><div><b>'+(dk.length?esc(dk[0])+(dk.length>1?' &rarr; '+esc(dk[dk.length-1]):''):'-')+'</b><span>Period</span></div></div>';
+  h+='<div class="mini"><div><b>'+shown.length+'</b><span>Times performed</span></div><div><b>'+money(rev)+'</b><span>Real Sale (LKR)</span></div><div><b>'+(shown.length?money(rev/shown.length):'0.00')+'</b><span>Average real sale</span></div><div><b>'+done+' / '+(shown.length-done)+'</b><span>Reported / Pending</span></div><div><b>'+(dk.length?esc(dk[0])+(dk.length>1?' &rarr; '+esc(dk[dk.length-1]):''):'-')+'</b><span>Period</span></div></div>';
   if(dk.length>1){h+='<div class="trend noprint" title="Tests per day">'+dk.map(function(k){return '<i style="height:'+Math.max(4,Math.round(days[k]*60/mx))+'px" title="'+esc(k)+': '+days[k]+'"></i>';}).join('')+'</div>';}
   h+='<div class="dt-tools noprint"><input class="tc-in" id="dq" type="search" placeholder="Search patient, invoice, doctor, center..." value="'+esc(dq)+'" autocomplete="off"></div>';
   var cols=COLS.slice(); if(!one)cols.splice(1,0,['test','Test']);
@@ -5976,7 +5980,7 @@ table.dt{width:100%;border-collapse:collapse;font-size:13px;}
   var l=LIST.slice().sort(function(a,b){return b.rows.length-a.rows.length||a.name.localeCompare(b.name);});
   var range=D.f.start||D.f.end?(D.f.start||'...')+' to '+(D.f.end||'...'):'All time';
   var h='<div style="border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:flex-end"><div><h2 style="margin:0">Test-wise Count Report</h2><small>'+esc(range)+' &middot; cancelled bills excluded</small></div><b>EASTERN LABORATORY SERVICES</b></div>';
-  h+='<table class="dt"><thead><tr><th>#</th><th>Code</th><th>Test</th><th>Department</th><th class="r">Times performed</th><th class="r">Revenue (LKR)</th></tr></thead><tbody>';
+  h+='<table class="dt"><thead><tr><th>#</th><th>Code</th><th>Test</th><th>Department</th><th class="r">Times performed</th><th class="r">Real Sale (LKR)</th></tr></thead><tbody>';
   l.forEach(function(g,i){h+='<tr><td>'+(i+1)+'</td><td>'+esc(g.code||'-')+'</td><td><b>'+esc(g.name)+'</b></td><td>'+esc(g.dept)+'</td><td class="r">'+g.rows.length+'</td><td class="r">'+money(g.rev)+'</td></tr>';});
   h+='</tbody><tfoot><tr><td colspan="4" class="r">TOTAL</td><td class="r">'+totalCount+'</td><td class="r">'+money(totalRev)+'</td></tr></tfoot></table>';
   $('psum').innerHTML=h;
@@ -6028,18 +6032,25 @@ def reports_page(request: Request, start_date: str = "", end_date: str = "", rep
     try:
         if report_type == "doctor":
             report_title = "Doctor-wise Performance Report"
-            table_headers = "<th>Doctor Name</th><th style='text-align: center;'>Total Patients Referred</th>"
+            table_headers = "<th>Doctor Name</th><th style='text-align: center;'>Total Patients Referred</th><th style='text-align: right;'>Real Sale (LKR)</th>"
             
-            query = f"SELECT doctor, COUNT(*) FROM patients WHERE {date_filter_sql} GROUP BY doctor"
-            cursor.execute(query, params)
+            cursor.execute(f"SELECT id, doctor FROM patients WHERE {date_filter_sql}", params)
             results = cursor.fetchall()
-            
-            for r in results:
-                doc_name, count = r
+            bills, _ = _real_sales([r[0] for r in results])
+
+            groups = {}
+            for p_id, doc_name in results:
+                g = groups.setdefault(doc_name or 'Not Specified', [0, 0.0])
+                g[0] += 1
+                g[1] += bills.get(p_id, {}).get("real", 0.0)
+            total_real = sum(g[1] for g in groups.values())
+
+            for doc_name, (count, real) in sorted(groups.items()):
                 table_rows += f"""
                 <tr style="border-bottom: 1px solid var(--border-color);">
-                    <td style="padding: 12px; font-weight: bold;">{doc_name if doc_name else 'Not Specified'}</td>
+                    <td style="padding: 12px; font-weight: bold;">{doc_name}</td>
                     <td style="padding: 12px; text-align: center;">{count}</td>
+                    <td style="padding: 12px; text-align: right; font-weight: bold;">{real:,.2f}</td>
                 </tr>
                 """
         elif report_type == "pricelist":
@@ -6068,30 +6079,41 @@ def reports_page(request: Request, start_date: str = "", end_date: str = "", rep
                 """
         elif report_type == "center":
             report_title = "Center-wise Collection / Patient Report"
-            table_headers = "<th>Center Name</th><th style='text-align: center;'>Total Patients</th>"
+            table_headers = "<th>Center Name</th><th style='text-align: center;'>Total Patients</th><th style='text-align: right;'>Real Sale (LKR)</th>"
             
-            query = f"SELECT center, COUNT(*) FROM patients WHERE {date_filter_sql} GROUP BY center"
-            cursor.execute(query, params)
+            cursor.execute(f"SELECT id, center FROM patients WHERE {date_filter_sql}", params)
             results = cursor.fetchall()
-            
-            for r in results:
-                center_name, count = r
+            bills, _ = _real_sales([r[0] for r in results])
+
+            groups = {}
+            for p_id, center_name in results:
+                g = groups.setdefault(center_name or 'Main Lab', [0, 0.0])
+                g[0] += 1
+                g[1] += bills.get(p_id, {}).get("real", 0.0)
+            total_real = sum(g[1] for g in groups.values())
+
+            for center_name, (count, real) in sorted(groups.items()):
                 table_rows += f"""
                 <tr style="border-bottom: 1px solid var(--border-color);">
-                    <td style="padding: 12px; font-weight: bold;">{center_name if center_name else 'Main Lab'}</td>
+                    <td style="padding: 12px; font-weight: bold;">{center_name}</td>
                     <td style="padding: 12px; text-align: center;">{count}</td>
+                    <td style="padding: 12px; text-align: right; font-weight: bold;">{real:,.2f}</td>
                 </tr>
                 """
         else:
             report_title = "Detailed Sales / Patient Records Report"
-            table_headers = "<th>Ref ID</th><th>Patient Name</th><th>Phone</th><th>Doctor</th><th>Center</th><th style='text-align: right;'>Actions</th>"
+            table_headers = "<th>Ref ID</th><th>Patient Name</th><th>Phone</th><th>Doctor</th><th>Center</th><th style='text-align: right;'>Real Sale (LKR)</th><th style='text-align: right;'>Actions</th>"
             
             query = f"SELECT id, title, name, phone, doctor, center FROM patients WHERE {date_filter_sql} ORDER BY id DESC"
             cursor.execute(query, params)
             results = cursor.fetchall()
+            bills, _ = _real_sales([r[0] for r in results])
+            total_real = 0.0
             
             for r in results:
                 p_id, title, name, phone, doctor, center = r
+                real = bills.get(p_id, {}).get("real", 0.0)
+                total_real += real
                 table_rows += f"""
                 <tr style="border-bottom: 1px solid var(--border-color);">
                     <td style="padding: 10px;">#{p_id}</td>
@@ -6099,14 +6121,24 @@ def reports_page(request: Request, start_date: str = "", end_date: str = "", rep
                     <td style="padding: 10px;">{phone if phone else 'N/A'}</td>
                     <td style="padding: 10px;">{doctor if doctor else 'N/A'}</td>
                     <td style="padding: 10px;">{center if center else 'Main Lab'}</td>
+                    <td style="padding: 10px; text-align: right; font-weight: bold;">{real:,.2f}</td>
                     <td style="padding: 10px; text-align: right;"><a href="/patient-results/{p_id}" style="color: var(--btn-color); text-decoration: none; font-weight: bold;">View Report</a></td>
                 </tr>
                 """
+
+        if table_rows and report_type in ("doctor", "center", "sales"):
+            label_span = {"doctor": 2, "center": 2, "sales": 5}[report_type]
+            tail = "<td></td>" if report_type == "sales" else ""
+            table_rows += (
+                '<tr style="border-top: 2px solid var(--border-color); font-weight: bold;">'
+                f'<td colspan="{label_span}" style="padding: 12px; text-align: right;">TOTAL REAL SALE (LKR)</td>'
+                f'<td style="padding: 12px; text-align: right;">{total_real:,.2f}</td>{tail}</tr>'
+            )
     except Exception as e:
-        table_rows = f'<tr><td colspan="6" style="padding: 20px; text-align: center; color: #e74c3c;">Error loading data: {str(e)}</td></tr>'
+        table_rows = f'<tr><td colspan="7" style="padding: 20px; text-align: center; color: #e74c3c;">Error loading data: {str(e)}</td></tr>'
 
     if not table_rows:
-        table_rows = '<tr><td colspan="6" style="padding: 20px; text-align: center; color: var(--text-muted);">No records found for the selected date range.</td></tr>'
+        table_rows = '<tr><td colspan="7" style="padding: 20px; text-align: center; color: var(--text-muted);">No records found for the selected date range.</td></tr>'
 
     conn.close()
 
@@ -9013,6 +9045,39 @@ _OS_SALES_PRICE = (
     "(COALESCE(pat.price_override, t.price, 0) - COALESCE((SELECT o.out_price FROM outsource_orders o "
     "WHERE o.patient_id = pat.patient_id AND o.test_id = pat.test_id AND o.status IN ('Sent','Received')), 0))"
 )
+
+
+# Real sale = bill - discount - unpaid due - out lab cost. Used by the Dashboard,
+# Sales & Financial Analytics and Reports & Analytics so they always agree.
+def _real_sales(patient_ids):
+    """({pid: {gross, discount, due, outlab, real, ratio}}, {(pid, test_id): out lab cost})"""
+    bills, out_cost = {}, {}
+    ids = list(patient_ids)
+    if not ids:
+        return bills, out_cost
+    conn, cur = _billing_conn()
+    try:
+        go_live = _billing_go_live(cur)
+        for chunk in _in_chunks(ids):
+            marks = ",".join("?" * len(chunk))
+            cur.execute("SELECT patient_id, test_id, COALESCE(out_price, 0) FROM outsource_orders "
+                        f"WHERE status IN ('Sent','Received') AND patient_id IN ({marks})", list(chunk))
+            for r in cur.fetchall():
+                out_cost[(r[0], r[1])] = float(r[2] or 0)
+            for b in _billing_agg(cur, marks, list(chunk), go_live):
+                # Old bills from before the cashier module have no payment records.
+                due = 0.0 if b["status"] == "Legacy" else max(b["due"], 0.0)
+                paid_part = round(b["net"] - due, 2)
+                bills[b["pid"]] = {"gross": b["gross"], "discount": b["discount"], "due": due,
+                                   "outlab": 0.0, "real": paid_part,
+                                   "ratio": paid_part / b["gross"] if b["gross"] > 0 else 0.0}
+    finally:
+        conn.close()
+    for (pid, _tid), cost in out_cost.items():
+        if pid in bills:
+            bills[pid]["outlab"] += cost
+            bills[pid]["real"] -= cost
+    return bills, out_cost
 
 
 _OS_CSS = _ADM_CSS + """
@@ -20191,10 +20256,15 @@ def sales_analytics_page(
             GROUP BY p.id
             ORDER BY p.id DESC
         """, where_params)
-        sales_rows = cursor.fetchall()
-        grand_total = sum((r["amount"] or 0) for r in sales_rows)
+        sales_rows = [dict(r) for r in cursor.fetchall()]
+        bills, _ = _real_sales([r["patient_id"] for r in sales_rows])
+        for r in sales_rows:
+            r.update(bills[r["patient_id"]])
+            r["amount"] = r["real"]
+        grand_total = sum(r["amount"] for r in sales_rows)
     except Exception as e:
         sales_rows = []
+        grand_total = 0.0
         sales_error = str(e)
     else:
         sales_error = ""
@@ -20274,6 +20344,18 @@ def sales_analytics_page(
     )
 
     # ---- Build the active view's table ----
+    money_cols = [("gross", "Bill"), ("discount", "Discount"), ("due", "Due")]
+    if any(r["outlab"] for r in sales_rows):
+        money_cols.append(("outlab", "Out Lab"))
+    money_cols.append(("amount", "Real Sale"))
+    ncols = 6 + len(money_cols)
+    money_head = "".join(f"<th style='text-align:right;'>{label} (LKR)</th>" for _, label in money_cols)
+
+    def _money_cells(rows):
+        return "".join(
+            f'<td style="padding:8px 10px; border-bottom:1px solid var(--border-color); text-align:right;">'
+            f'{sum(x[key] for x in rows):,.2f}</td>' for key, _ in money_cols)
+
     # Shared helper for the detailed doctor-wise / center-wise views: renders one
     # bill row using the exact same 7-column structure as the main sales table.
     def _detail_bill_row_html(r):
@@ -20289,7 +20371,7 @@ def sales_analytics_page(
             <td style="padding:8px 10px; border-bottom:1px solid var(--border-color);">{html.escape(r['tests_performed'] or '')}</td>
             <td style="padding:8px 10px; border-bottom:1px solid var(--border-color);">{html.escape(r['doctor_name'] or 'Not Specified')}</td>
             <td style="padding:8px 10px; border-bottom:1px solid var(--border-color);">{html.escape(r['center_name'] or 'Main Branch')}</td>
-            <td style="padding:8px 10px; border-bottom:1px solid var(--border-color); text-align:right;">{(r['amount'] or 0):,.2f}</td>
+            {_money_cells([r])}
         </tr>
         """
 
@@ -20303,12 +20385,12 @@ def sales_analytics_page(
 
     if view == "doctor":
         table_title = "Doctor-wise Detailed Sales & Commission"
-        table_header_html = "<th>Date</th><th>Invoice/Lab No</th><th>Patient Name</th><th>Test(s) Performed</th><th>Doctor</th><th>Center</th><th style='text-align:right;'>Amount (LKR)</th>"
+        table_header_html = "<th>Date</th><th>Invoice/Lab No</th><th>Patient Name</th><th>Test(s) Performed</th><th>Doctor</th><th>Center</th>" + money_head
         body_rows = ""
         total_revenue = 0.0
         total_commission = 0.0
         for r in doctor_summary_rows:
-            revenue = r["revenue"] or 0
+            revenue = sum(b["amount"] for b in bills_by_doctor.get(r["doctor_code"], []))
             rate = r["commission_rate"] or 0
             commission = revenue * (rate / 100.0)
             total_revenue += revenue
@@ -20318,8 +20400,8 @@ def sales_analytics_page(
             doc_code = html.escape(r["doctor_code"] or "-")
             body_rows += f"""
             <tr style="background: rgba(15,76,129,0.10);">
-                <td colspan="7" style="padding:10px; border-bottom:1px solid var(--border-color); font-weight:bold; color:#0f4c81;">
-                    {doc_label} ({doc_code}) &mdash; {r['patient_count']} patient(s) &middot; {r['tests_count']} test(s) &middot; Revenue: LKR {revenue:,.2f} &middot; Commission {rate:.1f}%: LKR {commission:,.2f}
+                <td colspan="{ncols}" style="padding:10px; border-bottom:1px solid var(--border-color); font-weight:bold; color:#0f4c81;">
+                    {doc_label} ({doc_code}) &mdash; {r['patient_count']} patient(s) &middot; {r['tests_count']} test(s) &middot; Real Sale: LKR {revenue:,.2f} &middot; Commission {rate:.1f}%: LKR {commission:,.2f}
                 </td>
             </tr>
             """
@@ -20328,37 +20410,37 @@ def sales_analytics_page(
             body_rows += f"""
             <tr style="font-weight:bold; background: rgba(15,76,129,0.04);">
                 <td colspan="6" style="padding:8px 10px; text-align:right; border-bottom:2px solid var(--border-color);">Subtotal &mdash; {doc_label}</td>
-                <td style="padding:8px 10px; text-align:right; border-bottom:2px solid var(--border-color);">{revenue:,.2f}</td>
+                {_money_cells(group_bills)}
             </tr>
             """
         if not body_rows:
-            body_rows = '<tr><td colspan="7" style="padding:20px; text-align:center; color: var(--text-muted);">No data for the selected filters.</td></tr>'
+            body_rows = f'<tr><td colspan="{ncols}" style="padding:20px; text-align:center; color: var(--text-muted);">No data for the selected filters.</td></tr>'
         footer_html = f"""
         <tr style="font-weight:bold; background: rgba(15,76,129,0.06);">
-            <td colspan="6" style="padding:10px; text-align:right;">TOTAL REVENUE (LKR)</td>
+            <td colspan="{ncols - 1}" style="padding:10px; text-align:right;">TOTAL REAL SALE (LKR)</td>
             <td style="padding:10px; text-align:right;">{total_revenue:,.2f}</td>
         </tr>
         <tr style="font-weight:bold; background: rgba(15,76,129,0.06);">
-            <td colspan="6" style="padding:10px; text-align:right;">TOTAL COMMISSION (LKR)</td>
+            <td colspan="{ncols - 1}" style="padding:10px; text-align:right;">TOTAL COMMISSION (LKR)</td>
             <td style="padding:10px; text-align:right;">{total_commission:,.2f}</td>
         </tr>
         """
 
     elif view == "center":
         table_title = "Center-wise Detailed Sales & Billing"
-        table_header_html = "<th>Date</th><th>Invoice/Lab No</th><th>Patient Name</th><th>Test(s) Performed</th><th>Doctor</th><th>Center</th><th style='text-align:right;'>Amount (LKR)</th>"
+        table_header_html = "<th>Date</th><th>Invoice/Lab No</th><th>Patient Name</th><th>Test(s) Performed</th><th>Doctor</th><th>Center</th>" + money_head
         body_rows = ""
         total_billing = 0.0
         for r in center_summary_rows:
-            billing = r["billing"] or 0
+            billing = sum(b["amount"] for b in bills_by_center.get(r["center_name"] or "Main Branch", []))
             total_billing += billing
             c_name = r["center_name"] or "Main Branch"
             group_bills = bills_by_center.get(c_name, [])
             c_label = html.escape(c_name)
             body_rows += f"""
             <tr style="background: rgba(15,76,129,0.10);">
-                <td colspan="7" style="padding:10px; border-bottom:1px solid var(--border-color); font-weight:bold; color:#0f4c81;">
-                    {c_label} &mdash; {r['patient_count']} patient(s) &middot; {r['tests_dispatched']} test(s) dispatched &middot; Billing: LKR {billing:,.2f}
+                <td colspan="{ncols}" style="padding:10px; border-bottom:1px solid var(--border-color); font-weight:bold; color:#0f4c81;">
+                    {c_label} &mdash; {r['patient_count']} patient(s) &middot; {r['tests_dispatched']} test(s) dispatched &middot; Real Sale: LKR {billing:,.2f}
                 </td>
             </tr>
             """
@@ -20367,14 +20449,14 @@ def sales_analytics_page(
             body_rows += f"""
             <tr style="font-weight:bold; background: rgba(15,76,129,0.04);">
                 <td colspan="6" style="padding:8px 10px; text-align:right; border-bottom:2px solid var(--border-color);">Subtotal &mdash; {c_label}</td>
-                <td style="padding:8px 10px; text-align:right; border-bottom:2px solid var(--border-color);">{billing:,.2f}</td>
+                {_money_cells(group_bills)}
             </tr>
             """
         if not body_rows:
-            body_rows = '<tr><td colspan="7" style="padding:20px; text-align:center; color: var(--text-muted);">No data for the selected filters.</td></tr>'
+            body_rows = f'<tr><td colspan="{ncols}" style="padding:20px; text-align:center; color: var(--text-muted);">No data for the selected filters.</td></tr>'
         footer_html = f"""
         <tr style="font-weight:bold; background: rgba(15,76,129,0.06);">
-            <td colspan="6" style="padding:10px; text-align:right;">TOTAL BILLING (LKR)</td>
+            <td colspan="{ncols - 1}" style="padding:10px; text-align:right;">TOTAL REAL SALE (LKR)</td>
             <td style="padding:10px; text-align:right;">{total_billing:,.2f}</td>
         </tr>
         """
@@ -20410,7 +20492,7 @@ def sales_analytics_page(
     else:
         view = "table"
         table_title = "Detailed Sales Data"
-        table_header_html = "<th>Date</th><th>Invoice/Lab No</th><th>Patient Name</th><th>Test(s) Performed</th><th>Doctor</th><th>Center</th><th style='text-align:right;'>Amount (LKR)</th>"
+        table_header_html = "<th>Date</th><th>Invoice/Lab No</th><th>Patient Name</th><th>Test(s) Performed</th><th>Doctor</th><th>Center</th>" + money_head
         body_rows = ""
         for r in sales_rows:
             ref_no = f"{REF_PREFIX}-{r['patient_id']:04d}"
@@ -20425,15 +20507,15 @@ def sales_analytics_page(
                 <td style="padding:8px 10px; border-bottom:1px solid var(--border-color);">{html.escape(r['tests_performed'] or '')}</td>
                 <td style="padding:8px 10px; border-bottom:1px solid var(--border-color);">{html.escape(r['doctor_name'] or 'Not Specified')}</td>
                 <td style="padding:8px 10px; border-bottom:1px solid var(--border-color);">{html.escape(r['center_name'] or 'Main Branch')}</td>
-                <td style="padding:8px 10px; border-bottom:1px solid var(--border-color); text-align:right;">{(r['amount'] or 0):,.2f}</td>
+                {_money_cells([r])}
             </tr>
             """
         if not body_rows:
-            body_rows = f'<tr><td colspan="7" style="padding:20px; text-align:center; color: var(--text-muted);">{"Error: " + html.escape(sales_error) if sales_error else "No matching sales records for the selected filters."}</td></tr>'
+            body_rows = f'<tr><td colspan="{ncols}" style="padding:20px; text-align:center; color: var(--text-muted);">{"Error: " + html.escape(sales_error) if sales_error else "No matching sales records for the selected filters."}</td></tr>'
         footer_html = f"""
         <tr style="font-weight:bold; background: rgba(15,76,129,0.06);">
-            <td colspan="6" style="padding:10px; text-align:right;">TOTAL AMOUNT (LKR)</td>
-            <td style="padding:10px; text-align:right;">{grand_total:,.2f}</td>
+            <td colspan="6" style="padding:10px; text-align:right;">TOTAL (LKR)</td>
+            {_money_cells(sales_rows)}
         </tr>
         """
 
@@ -20543,6 +20625,11 @@ def sales_analytics_page(
                 </div>
             </div>
             ''' if view == 'cancelled' else ''}
+
+            {"" if view == "cancelled" else '<div class="summary-cards">' + "".join(
+                f'<div class="summary-card"><div class="summary-card-label">{label}</div>'
+                f'<div class="summary-card-value">LKR {sum(r[key] for r in sales_rows):,.2f}</div></div>'
+                for key, label in money_cols) + '</div>'}
 
             <div class="report-card">
                 <div class="report-header">
