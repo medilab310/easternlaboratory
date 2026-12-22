@@ -6389,6 +6389,13 @@ def _render_cancel_bills_tab(conn, cursor, search, msg):
     excluded here too - once cancelled they only appear under Sales
     Analytics -> Cancelled Invoices for audit purposes."""
     where_sql = "WHERE (p.is_cancelled IS NULL OR p.is_cancelled = 0)"
+    _bc, _bcur = _billing_conn()
+    try:
+        _due = [str(int(r["pid"])) for r in _due_rows(_bcur)[0]]
+    finally:
+        _bc.close()
+    if _due:
+        where_sql += " AND p.id NOT IN (" + ",".join(_due) + ")"
     where_params = []
 
     if search and search.strip():
@@ -7409,6 +7416,15 @@ _REG_CASH_CSS = """
 .cash .result.change { background:#dcf2e1; color:#146c2e; }
 .cs-links { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin-top:8px; }
 .cs-links a { padding:5px 12px; border-radius:6px; background:#155724; color:#fff; text-decoration:none; font-size:13px; }
+.form-card .reg-grid { grid-template-columns:repeat(6,minmax(0,1fr)) !important; gap:4px 16px !important; }
+.form-card .reg-grid > * { grid-column:span 3 !important; min-width:0; }
+.form-card .reg-grid > :nth-child(1), .form-card .reg-grid > :nth-child(2), .form-card .reg-grid > .phone-status-row { grid-column:1 / -1 !important; }
+.form-card .reg-grid > :nth-child(1) { grid-template-columns:160px minmax(0,1fr) !important; }
+.form-card .reg-grid input, .form-card .reg-grid select { height:44px !important; border-radius:10px !important; border:1px solid #c5d4ee !important; border-bottom-width:4px !important; box-shadow:0 4px 10px rgba(13,71,161,.10); }
+.form-card .reg-grid input:focus, .form-card .reg-grid select:focus { border-color:#0d47a1 !important; outline:none; }
+.cash button { box-shadow:0 4px 0 rgba(0,0,0,.18); } .cash button:active { transform:translateY(3px); box-shadow:none; }
+.cs-links a[href^="/billing/whatsapp"] { background:#128c4a; font-size:16px; font-weight:800; padding:10px 22px; }
+@media (max-width:760px) { .form-card .reg-grid > * { grid-column:1 / -1 !important; } }
 @media (max-width:1100px) { .reg-wrap.has-cash { grid-template-columns:minmax(0,880px); } .cash { position:static; } }
 """
 
@@ -7433,7 +7449,7 @@ _REG_CASH_HTML = """
   <input type="hidden" name="do_print" id="csPrintFlag" value="">
   <button type="submit" class="main" id="saveBtn" data-print="1">Save + Print Bill (F10)</button>
   <div class="two">
-    <button type="submit" data-print="">Save without printing</button>
+    <button type="submit" data-print="">Save only (no print)</button>
     <button type="button" id="csClear">Clear (F9)</button>
   </div>
 </aside>
@@ -7445,7 +7461,7 @@ _REG_CASH_JS = """
     const form = $("regForm");
     const money = v => "Rs. " + v.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
     const num = id => Math.max(0, parseFloat($(id).value) || 0);
-    let net = 0, gross = 0, full = false;
+    let net = 0, gross = 0, full = true;
 
     // Same rule the server uses: single tests at list price, then packages.
     function total() {
@@ -15572,6 +15588,8 @@ def _billing_tabs_html(active: str) -> str:
         ("counter", "Cashier Counter", "fa-cash-register", "/billing"),
         ("register", "Bill Register", "fa-book", "/billing?view=register"),
         ("summary", "Daily Cash Summary", "fa-scale-balanced", "/billing?view=summary"),
+        ("due", "Due Collection", "fa-hourglass-half", "/billing?view=due"),
+        ("reports", "Cashier Reports", "fa-chart-column", "/billing?view=reports"),
     ]
     return '<div class="cb-tabs">' + "".join(
         f'<a class="cb-tab{" on" if k == active else ""}" href="{href}"><i class="fa-solid {ic}"></i> {label}</a>'
@@ -15921,12 +15939,110 @@ def _render_billing_summary(request: Request, day: str) -> str:
     return _billing_page_shell("Daily Cash Summary", "Collections, refunds, discounts and dues for one day.", "summary", inner)
 
 
+def _due_block(patient_id):
+    """Public report links stay locked while the bill has a balance."""
+    if not patient_id:
+        return None
+    conn, cur = _billing_conn()
+    try:
+        rows = _billing_agg(cur, "SELECT ?", [patient_id], _billing_go_live(cur))
+    finally:
+        conn.close()
+    if rows and rows[0]["status"] in ("Pending", "Partial"):
+        return _public_message_page(
+            "Payment due",
+            f"Your bill has a balance of Rs. {rows[0]['due']:,.2f}. Please make the full payment "
+            "to the laboratory, then open this link again to view your report.", 403)
+    return None
+
+
+def _due_rows(cur):
+    go_live = _billing_go_live(cur)
+    rows = _billing_agg(cur, f"SELECT id FROM patients WHERE {_BILL_ACTIVE_SQL}", [], go_live)
+    return [r for r in rows if r["status"] in ("Pending", "Partial")], rows
+
+
+def _bar(label, value, top, color="#0d47a1"):
+    pct = 0 if top <= 0 else max(2, round(value * 100 / top))
+    return (f'<div style="margin:8px 0"><div style="display:flex;justify-content:space-between;gap:8px">'
+            f'<span>{label}</span><b>Rs. {value:,.2f}</b></div>'
+            f'<div style="height:14px;background:#e6edf8;border-radius:8px"><div style="width:{pct}%;height:14px;'
+            f'border-radius:8px;background:{color};box-shadow:inset 0 -4px 0 rgba(0,0,0,.2)"></div></div></div>')
+
+
+def _render_billing_due(request):
+    conn, cur = _billing_conn()
+    try:
+        due, _ = _due_rows(cur)
+    finally:
+        conn.close()
+    trs = "".join(
+        f'<tr><td>{html.escape(r["ref"])}</td><td>{html.escape(r["name"])}<br><small>{html.escape(r["phone"])}</small></td>'
+        f'<td>{html.escape(r["created"])}</td><td>{r["net"]:,.2f}</td><td>{r["paid"]:,.2f}</td>'
+        f'<td style="color:#b3261e;font-weight:800">{r["due"]:,.2f}</td>'
+        f'<td><a class="cb-tab on" href="/billing?pid={r["pid"]}">Collect</a></td></tr>' for r in due)
+    inner = (f'<h3>{len(due)} pending bills, Rs. {sum(r["due"] for r in due):,.2f} due</h3>'
+             '<input placeholder="Search name, phone or ref" style="width:100%;height:42px;padding:0 10px" '
+             'oninput="for(const t of document.querySelectorAll(\'#dueT tbody tr\'))t.hidden=!t.textContent.toLowerCase().includes(this.value.toLowerCase())">'
+             '<div style="overflow-x:auto"><table id="dueT" style="width:100%;text-align:left" cellpadding="8"><thead><tr><th>Ref</th><th>Patient</th>'
+             '<th>Date</th><th>Net</th><th>Paid</th><th>Due</th><th></th></tr></thead><tbody>' + trs + '</tbody></table></div>')
+    return _billing_page_shell("Due Collection", "Bills waiting for full payment", "due", inner)
+
+
+def _render_billing_reports(request, date_from, date_to, cashier):
+    today = now_colombo().date().isoformat()
+    d1, d2 = _valid_day(date_from) or today, _valid_day(date_to) or today
+    conn, cur = _billing_conn()
+    try:
+        due, bills = _due_rows(cur)
+        cur.execute("SELECT patient_id, kind, amount, method, cashier, paid_at FROM bill_payments ORDER BY paid_at")
+        pays = [tuple(r[i] for i in range(6)) for r in cur.fetchall()]
+    finally:
+        conn.close()
+    last, users, methods, per_user, history = {}, set(), {}, {}, []
+    names = {b["pid"]: b for b in bills}
+    for pid, kind, amount, method, user, at in pays:
+        user = user or "unknown"
+        users.add(user)
+        last[pid] = str(at)[:10]
+        if not d1 <= str(at)[:10] <= d2 or (cashier and user != cashier):
+            continue
+        amt = -_money(amount) if kind == "refund" else _money(amount)
+        methods[method or "Cash"] = methods.get(method or "Cash", 0) + amt
+        per_user[user] = per_user.get(user, 0) + amt
+        b = names.get(pid, {})
+        history.append(f'<tr><td>{html.escape(_fmt_dt(at))}</td><td><a href="/billing?pid={pid}">{html.escape(b.get("ref", str(pid)))}</a></td>'
+                       f'<td>{html.escape(b.get("name", "-"))}</td><td>{html.escape(user)}</td><td>{html.escape(method or "Cash")}</td><td>{amt:,.2f}</td></tr>')
+    # A sale counts only when fully paid, on the day of the final payment.
+    sales = sum(b["net"] for b in bills if b["status"] in ("Paid", "Overpaid")
+                and d1 <= last.get(b["pid"], b["created_raw"][:10]) <= d2)
+    pending = sum(r["due"] for r in due)
+    collected = sum(per_user.values())
+    top = max(sales, collected, pending, 1)
+    opts = "".join(f'<option{" selected" if u == cashier else ""}>{html.escape(u)}</option>' for u in sorted(users))
+    inner = (f'<form method="get" action="/billing" style="display:flex;gap:8px;flex-wrap:wrap"><input type="hidden" name="view" value="reports">'
+             f'<input type="date" name="date_from" value="{d1}"><input type="date" name="date_to" value="{d2}">'
+             f'<select name="cashier"><option value="">All users</option>{opts}</select><button>Show report</button></form>'
+             + _bar("Sales (fully paid bills, all users)", sales, top, "#146c2e")
+             + _bar("Money collected" + (f" by {html.escape(cashier)}" if cashier else ""), collected, top)
+             + _bar("Due balance now (all bills, not in sales)", pending, top, "#b3261e")
+             + "<h3>By user</h3>" + "".join(_bar(html.escape(k), v, top) for k, v in per_user.items())
+             + "<h3>By payment method</h3>" + "".join(_bar(html.escape(k), v, top, "#c77700") for k, v in methods.items())
+             + '<h3>Payment history</h3><div style="overflow-x:auto"><table style="width:100%;text-align:left" cellpadding="6"><tr><th>Time</th><th>Ref</th><th>Patient</th>'
+             '<th>User</th><th>Method</th><th>Rs.</th></tr>' + "".join(reversed(history)) + "</table></div>")
+    return _billing_page_shell("Cashier Reports", "Sales, dues and each user's collections", "reports", inner)
+
+
 @app.get("/billing", response_class=HTMLResponse)
 def billing_page(request: Request, view: str = "counter", pid: int = 0, q: str = "", status: str = "",
-                 date_from: Optional[str] = None, date_to: Optional[str] = None, day: str = ""):
+                 date_from: Optional[str] = None, date_to: Optional[str] = None, day: str = "", cashier: str = ""):
     if not user_can(request, "cashier_billing"):
         return render_locked_page("Cashier Billing")
     view = (view or "counter").lower()
+    if view == "due":
+        return HTMLResponse(_render_billing_due(request))
+    if view == "reports":
+        return HTMLResponse(_render_billing_reports(request, date_from, date_to, cashier))
     if view == "register":
         return HTMLResponse(_render_billing_register(request, (q or "").strip(), status, date_from, date_to))
     if view == "summary":
@@ -16800,6 +16916,9 @@ def public_report_bundle(bundle_token: str, request: Request):
         404,
     )
     patient_id = _resolve_bundle_token(bundle_token)
+    blocked = _due_block(patient_id)
+    if blocked:
+        return blocked
     if not patient_id:
         return invalid()
 
@@ -16925,6 +17044,9 @@ def public_report_view(token: str, request: Request, embed: int = 0, autodl: int
             404,
         )
     patient_id, test_id = target
+    blocked = _due_block(patient_id)
+    if blocked:
+        return blocked
 
     built = _build_public_report_html(patient_id, test_id, request)
     if isinstance(built, HTMLResponse):
@@ -17011,6 +17133,9 @@ def public_report_download(token: str, request: Request):
             404,
         )
     patient_id, test_id = target
+    blocked = _due_block(patient_id)
+    if blocked:
+        return blocked
     return _report_pdf_response(
         patient_id, test_id, request, public=True,
         fallback_url=f"/public-report/{token}?autodl=1",
@@ -17365,6 +17490,9 @@ def shared_report_view(token: str, request: Request):
         return HTMLResponse("<h2 style='font-family:Arial; text-align:center; margin-top:80px; color:#e74c3c;'>This report link is invalid or has expired.</h2>", status_code=404)
 
     patient_id, test_id = row[0], row[1]
+    blocked = _due_block(patient_id)
+    if blocked:
+        return blocked
     lab_no = f"{REF_PREFIX}-{patient_id:04d}"
     inner_report = _build_report_html(patient_id, test_id, request, letterhead=1, public=True)
     if isinstance(inner_report, HTMLResponse):
@@ -17460,6 +17588,9 @@ def shared_report_download(token: str, request: Request):
         return HTMLResponse("<h2 style='font-family:Arial; text-align:center; margin-top:80px; color:#e74c3c;'>This report link is invalid or has expired.</h2>", status_code=404)
 
     patient_id, test_id = row[0], row[1]
+    blocked = _due_block(patient_id)
+    if blocked:
+        return blocked
     return _report_pdf_response(
         patient_id, test_id, request, public=True,
         fallback_url=f"/shared-report/{token}",
