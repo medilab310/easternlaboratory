@@ -19733,6 +19733,19 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
     <html>
     <head>
         <title>EASTERN LABORATORY SERVICES - Lab Report - {patient_name}</title>
+        <!-- Read the saved application theme for the report VIEW only.
+             The A4 report sheet itself deliberately stays white with black
+             text so screen preview, browser print and PDF remain identical. -->
+        <script>
+            (function () {{
+                try {{
+                    var theme = localStorage.getItem('lab_theme') || 'light';
+                    if (theme === 'dark' || theme === 'emerald') {{
+                        document.documentElement.setAttribute('data-theme', theme);
+                    }}
+                }} catch (e) {{}}
+            }})();
+        </script>
         <style>
             /* Print Layout Settings, admin-configurable at /print-settings.
                Every dynamic value in this stylesheet reads from these
@@ -19754,9 +19767,16 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                 --dynamic-category-note-font: {print_settings['category_note_font_size']}px;
             }}
             {_fbc_compact_css}
-            body {{ font-family: Verdana, Geneva, sans-serif !important; font-size: var(--dynamic-font-size); background: #f0f2f5; margin: 0; padding: 20px; color: #000; }}
+            body {{ font-family: Verdana, Geneva, sans-serif !important; font-size: var(--dynamic-font-size); background: #f0f2f5; margin: 0; padding: 20px; color: #000; transition: background-color .18s ease; }}
+            /* Dark mode applies to the report-view workspace and toolbar.
+               Never apply dark colors to the A4 report paper: its black text
+               and white background are required for accurate printing/PDF. */
+            [data-theme="dark"] body {{ background: #0b1437; color: #e5e7eb; }}
+            [data-theme="emerald"] body {{ background: #062e25; color: #e7fff2; }}
             .report-page, .report-page * {{ font-family: Verdana, Geneva, sans-serif !important; font-size: var(--dynamic-font-size) !important; }}
-            .action-bar {{ max-width: 800px; margin: 0 auto 15px auto; background: white; padding: 10px 20px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }}
+            .action-bar {{ max-width: 800px; margin: 0 auto 15px auto; background: white; color: #1f2937; padding: 10px 20px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }}
+            [data-theme="dark"] .action-bar {{ background: #111c44; color: #f8fafc; border: 1px solid #263765; box-shadow: 0 4px 16px rgba(0,0,0,.3); }}
+            [data-theme="emerald"] .action-bar {{ background: #064e3b; color: #ecfdf5; border: 1px solid #0f766e; }}
             .btn {{ background: #333; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; font-weight: bold; text-decoration: none; font-size: 13px; }}
             .btn:hover {{ background: #000; }}
             
@@ -20029,7 +20049,7 @@ def _report_html_impl(patient_id: int, test_id: int, request: Request,
                print-to-PDF, and WeasyPrint all read this block). */
             @page {{ size: A4 portrait; margin: 0; }}
             @media print {{
-                html, body {{ width: 210mm; margin: 0 !important; padding: 0 !important; background: none; }}
+                html, body {{ width: 210mm; margin: 0 !important; padding: 0 !important; background: none !important; color: #000 !important; }}
                 .action-bar {{ display: none !important; }}
                 .report-page {{ 
                     box-shadow: none; margin: 0; width: 100%; height: auto; 
