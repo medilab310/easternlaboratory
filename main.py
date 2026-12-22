@@ -20344,6 +20344,7 @@ def sales_analytics_page(
     )
 
     # ---- Build the active view's table ----
+    doctor_copy_btn = doctor_copy_html = ""
     money_cols = [("gross", "Bill"), ("discount", "Discount"), ("due", "Due")]
     if any(r["outlab"] for r in sales_rows):
         money_cols.append(("outlab", "Out Lab"))
@@ -20425,6 +20426,39 @@ def sales_analytics_page(
             <td style="padding:10px; text-align:right;">{total_commission:,.2f}</td>
         </tr>
         """
+
+
+        # Print-only copy to hand to a doctor: no discount / due / out-lab figures.
+        sections = ""
+        for r in doctor_summary_rows:
+            group_bills = bills_by_doctor.get(r["doctor_code"], [])
+            if not group_bills or not r["doctor_code"]:
+                continue
+            rate = r["commission_rate"] or 0
+            total = sum(b["amount"] for b in group_bills)
+            lines = "".join(
+                f'<tr><td>{str(b["created_at"] or "")[:10]}</td><td>{REF_PREFIX}-{b["patient_id"]:04d}</td>'
+                f'<td>{html.escape(((b["title"] or "") + " " + (b["name"] or "")).strip())}</td>'
+                f'<td>{html.escape(b["tests_performed"] or "")}</td><td class="amt">{b["amount"]:,.2f}</td></tr>'
+                for b in group_bills)
+            sections += (
+                f'<section><h2>Doctor Commission Report</h2>'
+                f'<p><b>{html.escape(r["doctor_name"] or "Not Specified")}</b> &middot; {label_start} to {label_end}</p>'
+                '<table><thead><tr><th>Date</th><th>Invoice/Lab No</th><th>Patient</th><th>Tests</th>'
+                f'<th class="amt">Amount (LKR)</th></tr></thead><tbody>{lines}'
+                f'<tr><th colspan="4" class="amt">Total</th><th class="amt">{total:,.2f}</th></tr>'
+                f'<tr><th colspan="4" class="amt">Commission ({rate:.1f}%)</th><th class="amt">{total * rate / 100.0:,.2f}</th></tr>'
+                '</tbody></table></section>')
+        if sections:
+            doctor_copy_btn = ('<button type="button" class="btn-primary" onclick="document.body.classList.add(\'doc-copy\'); window.print()">'
+                               '🖨️ Print Doctor Copy</button>')
+            doctor_copy_html = (
+                '<style>#docCopy{display:none}@media print{body.doc-copy>*{display:none!important}'
+                'body.doc-copy>#docCopy{display:block!important;color:#000}#docCopy section{break-after:page}'
+                '#docCopy section:last-child{break-after:auto}#docCopy table{width:100%;border-collapse:collapse;font-size:12px}'
+                '#docCopy th,#docCopy td{border:1px solid #999;padding:5px;text-align:left}#docCopy .amt{text-align:right}}</style>'
+                f'<div id="docCopy">{sections}</div>'
+                '<script>addEventListener("afterprint",function(){document.body.classList.remove("doc-copy")})</script>')
 
     elif view == "center":
         table_title = "Center-wise Detailed Sales & Billing"
@@ -20602,6 +20636,7 @@ def sales_analytics_page(
                 </div>
                 <div class="filter-group" style="margin-left:auto; flex-direction:row; gap:8px;">
                     <button type="button" onclick="window.print()" class="btn-primary" style="background:#27ae60;">🖨️ Print</button>
+                    {doctor_copy_btn}
                     <button type="button" onclick="exportSalesTableToExcel()" class="btn-primary" style="background:#1d7a46;">📊 Export to Excel</button>
                 </div>
             </form>
@@ -20658,6 +20693,7 @@ def sales_analytics_page(
                 XLSX.writeFile(wb, "Sales_Report_" + stamp + ".xlsx");
             }}
         </script>
+        {doctor_copy_html}
     </body>
     </html>
     """
