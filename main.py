@@ -12925,7 +12925,7 @@ def test_entry_page(patient_id: int, test_id: int):
                     <label style="display:block; font-size:11px; font-weight:600; color:#475569; margin-bottom:2px;">Patient Name</label>
                     <input type="text" name="patient_name" value="{p_name}" required style="width:100%; padding:4px 8px; border:1px solid #cbd5e1; border-radius:5px; font-size:12.5px; box-sizing:border-box;">
                 </div>
-                <div style="flex:0 0 100px; width:100px; max-width:100px;">
+                <div style="flex:0 0 68px; width:68px; max-width:68px;">
                     <label style="display:block; font-size:11px; font-weight:600; color:#475569; margin-bottom:2px;">Title</label>
                     <select name="patient_title" style="width:100%; padding:4px 8px; border:1px solid #cbd5e1; border-radius:5px; font-size:12.5px;">
                         <option value="Mr." {"selected" if p_title == "Mr." else ""}>Mr.</option>
@@ -12945,9 +12945,9 @@ def test_entry_page(patient_id: int, test_id: int):
                         <option value="Female" {"selected" if p_gender == "Female" else ""}>Female</option>
                     </select>
                 </div>
-                <div style="flex:2 1 290px; min-width:290px; max-width:380px;">
+                <div style="flex:3 1 390px; min-width:390px; max-width:none;">
                     <label style="display:block; font-size:11px; font-weight:600; color:#475569; margin-bottom:4px;">Age (Years / Months / Days) &mdash; currently: <b>{html.escape(p_age_display)}</b></label>
-                    <div style="display:flex; gap:8px; width:100%;">
+                    <div style="display:flex; gap:10px; width:100%;">
                         <input type="number" name="patient_age_years" min="0" value="{p_age_years}" title="Years" placeholder="Years" style="flex:1 1 0; min-width:0; width:0; padding:7px 8px; border:1px solid #cbd5e1; border-radius:5px; font-size:14px; box-sizing:border-box; text-align:center;">
                         <input type="number" name="patient_age_months" min="0" max="11" value="{p_age_months}" title="Months" placeholder="Months" style="flex:1 1 0; min-width:0; width:0; padding:7px 8px; border:1px solid #cbd5e1; border-radius:5px; font-size:14px; box-sizing:border-box; text-align:center;">
                         <input type="number" name="patient_age_days" min="0" max="30" value="{p_age_days}" title="Days" placeholder="Days" style="flex:1 1 0; min-width:0; width:0; padding:7px 8px; border:1px solid #cbd5e1; border-radius:5px; font-size:14px; box-sizing:border-box; text-align:center;">
