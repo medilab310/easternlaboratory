@@ -15364,6 +15364,36 @@ button.cb-unit{cursor:pointer;}
   .ms-layout{display:block !important;} .ms-main{padding:0 !important;}
   .cb-card,.cb-kpi{box-shadow:none !important;}
 }
+/* Due Collection and Cashier Reports: keep these two billing views light and readable in Dark Mode. */
+[data-theme="dark"] body:has(.cb[data-billing-view="due"]),
+[data-theme="dark"] body:has(.cb[data-billing-view="reports"]) { background:#f4f7fb !important; }
+[data-theme="dark"] .cb[data-billing-view="due"],
+[data-theme="dark"] .cb[data-billing-view="reports"] { color:#1e293b !important; }
+[data-theme="dark"] .cb[data-billing-view="due"] .cb-head h1,
+[data-theme="dark"] .cb[data-billing-view="due"] .cb-head p,
+[data-theme="dark"] .cb[data-billing-view="reports"] .cb-head h1,
+[data-theme="dark"] .cb[data-billing-view="reports"] .cb-head p { color:#1e293b !important; }
+[data-theme="dark"] .cb[data-billing-view="due"] .cb-tab,
+[data-theme="dark"] .cb[data-billing-view="reports"] .cb-tab { background:#fff; color:#1e293b; border-color:#cbd5e1; }
+[data-theme="dark"] .cb[data-billing-view="due"] .cb-tab.on,
+[data-theme="dark"] .cb[data-billing-view="reports"] .cb-tab.on { background:#0f4c81; border-color:#0f4c81; color:#fff !important; }
+[data-theme="dark"] .cb[data-billing-view="due"] .cb-kpi,
+[data-theme="dark"] .cb[data-billing-view="reports"] .cb-kpi { background:#fff !important; color:#1e293b !important; border-color:#cbd5e1 !important; }
+[data-theme="dark"] .cb[data-billing-view="due"] h3,
+[data-theme="dark"] .cb[data-billing-view="reports"] h3,
+[data-theme="dark"] .cb[data-billing-view="due"] table,
+[data-theme="dark"] .cb[data-billing-view="reports"] table { color:#1e293b !important; }
+[data-theme="dark"] .cb[data-billing-view="due"] th,
+[data-theme="dark"] .cb[data-billing-view="reports"] th { background:#eaf0f7 !important; color:#334155 !important; }
+[data-theme="dark"] .cb[data-billing-view="due"] td,
+[data-theme="dark"] .cb[data-billing-view="reports"] td { color:#1e293b !important; border-color:#dbe4f0 !important; }
+[data-theme="dark"] .cb[data-billing-view="due"] td small,
+[data-theme="dark"] .cb[data-billing-view="reports"] td small { color:#64748b !important; }
+[data-theme="dark"] .cb[data-billing-view="due"] input,
+[data-theme="dark"] .cb[data-billing-view="reports"] input,
+[data-theme="dark"] .cb[data-billing-view="reports"] select,
+[data-theme="dark"] .cb[data-billing-view="reports"] option { background:#fff !important; color:#1e293b !important; border:1px solid #cbd5e1 !important; color-scheme:light; }
+[data-theme="dark"] .cb[data-billing-view="reports"] form button { background:#0f4c81; color:#fff; border:0; border-radius:8px; padding:9px 14px; font-weight:700; cursor:pointer; }
 """
 
 
@@ -15776,7 +15806,7 @@ def _billing_page_shell(title: str, subtitle: str, active: str, inner: str, extr
 {extra_head}
 </head>
 <body>
-<div class="cb">
+<div class="cb" data-billing-view="{html.escape(active)}">
   <div class="cb-head"><h1>{html.escape(title)}</h1><p>{html.escape(subtitle)}</p></div>
   {_billing_tabs_html(active)}
   {inner}
