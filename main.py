@@ -4449,7 +4449,7 @@ def dashboard(request: Request):
             day = today.isoformat()
             bills, _ = _real_sales([r[0] for r in cursor.fetchall()], day, day)
             today_revenue = float(sum(x["real"] for x in bills.values())
-                                  + sum(v[0] for v in _due_collections(day, day).values()))
+                                  + sum(c[1] for c in _due_collections(day, day)))
         except Exception:
             today_revenue = None
 
@@ -6042,10 +6042,11 @@ def reports_page(request: Request, start_date: str = "", end_date: str = "", rep
 
             groups = {}
             collected = _due_collections(start_date, end_date)
-            for chunk in _in_chunks(list(collected)):
+            for chunk in _in_chunks(list({c[0] for c in collected})):
                 cursor.execute(f"SELECT id, doctor FROM patients WHERE id IN ({','.join('?' * len(chunk))})", list(chunk))
                 for p_id, doc_name in cursor.fetchall():
-                    groups.setdefault(doc_name or 'Not Specified', [0, 0.0])[1] += collected[p_id][0]
+                    amount = sum(c[1] for c in collected if c[0] == p_id)
+                    groups.setdefault(doc_name or 'Not Specified', [0, 0.0])[1] += amount
             for p_id, doc_name in results:
                 g = groups.setdefault(doc_name or 'Not Specified', [0, 0.0])
                 g[0] += 1
@@ -6094,10 +6095,11 @@ def reports_page(request: Request, start_date: str = "", end_date: str = "", rep
 
             groups = {}
             collected = _due_collections(start_date, end_date)
-            for chunk in _in_chunks(list(collected)):
+            for chunk in _in_chunks(list({c[0] for c in collected})):
                 cursor.execute(f"SELECT id, center FROM patients WHERE id IN ({','.join('?' * len(chunk))})", list(chunk))
                 for p_id, center_name in cursor.fetchall():
-                    groups.setdefault(center_name or 'Main Lab', [0, 0.0])[1] += collected[p_id][0]
+                    amount = sum(c[1] for c in collected if c[0] == p_id)
+                    groups.setdefault(center_name or 'Main Lab', [0, 0.0])[1] += amount
             for p_id, center_name in results:
                 g = groups.setdefault(center_name or 'Main Lab', [0, 0.0])
                 g[0] += 1
@@ -6122,19 +6124,21 @@ def reports_page(request: Request, start_date: str = "", end_date: str = "", rep
             bills, _ = _real_sales([r[0] for r in results], start_date, end_date)
             total_real = 0.0
 
-            # Old bills with a due received in this period: only that amount.
+            entries = [(tuple(r), bills.get(r[0], {}).get("real", 0.0), "") for r in results]
+            # Money received after registration gets its own line.
             collected = _due_collections(start_date, end_date)
-            for chunk in _in_chunks(list(collected)):
+            for chunk in _in_chunks(list({c[0] for c in collected})):
                 cursor.execute("SELECT id, title, name, phone, doctor, center FROM patients "
-                               f"WHERE id IN ({','.join('?' * len(chunk))}) ORDER BY id DESC", list(chunk))
-                for row in cursor.fetchall():
-                    results.append(row)
-                    bills[row[0]] = {"real": collected[row[0]][0], "due_row": True}
+                               f"WHERE id IN ({','.join('?' * len(chunk))})", list(chunk))
+                found = {row[0]: tuple(row) for row in cursor.fetchall()}
+                for pid, amount, _at in collected:
+                    if pid in found:
+                        tag = "Due received" if amount > 0 else "Refund"
+                        entries.append((found[pid], amount, f" <small>({tag})</small>"))
+            entries.sort(key=lambda x: x[0][0], reverse=True)
             
-            for r in results:
+            for r, real, due_tag in entries:
                 p_id, title, name, phone, doctor, center = r
-                real = bills.get(p_id, {}).get("real", 0.0)
-                due_tag = " <small>(Due received)</small>" if bills.get(p_id, {}).get("due_row") else ""
                 total_real += real
                 table_rows += f"""
                 <tr style="border-bottom: 1px solid var(--border-color);">
@@ -9088,10 +9092,19 @@ _OS_SALES_PRICE = (
 
 # Real sale = bill - discount - unpaid due - out lab cost. Used by the Dashboard,
 # Sales & Financial Analytics and Reports & Analytics so they always agree.
+# The registration screen saves its payment within seconds of the patient record.
+# Anything else (a later payment, even on the same day, or a refund) is listed on its own.
+_REG_PAY_SECONDS = 30
+_LATER_PAY_SQL = (
+    "(bp.kind = 'refund' OR COALESCE(ABS(julianday(substr(bp.paid_at, 1, 19)) "
+    f"- julianday(substr(p.created_at, 1, 19))) * 86400, 0) > {_REG_PAY_SECONDS})"
+)
+
+
 def _real_sales(patient_ids, start: str = "", end: str = ""):
     """({pid: {gross, discount, due, later, outlab, real, ratio}}, {(pid, test_id): out lab cost})
-    With start + end, money counts on the day it was received: "real" holds only the
-    payments dated inside the range, "later" holds what was paid outside it."""
+    With start + end, "real" holds only the money taken at registration inside the
+    range; "later" holds the rest, which _due_collections() lists separately."""
     bills, out_cost = {}, {}
     ids = list(patient_ids)
     if not ids:
@@ -9116,9 +9129,10 @@ def _real_sales(patient_ids, start: str = "", end: str = ""):
                     bills[b["pid"]]["real"] = 0.0
                     bills[b["pid"]]["later"] = b["paid"]
             if start and end:
-                cur.execute("SELECT patient_id, COALESCE(SUM(CASE WHEN kind = 'refund' THEN -amount ELSE amount END), 0) "
-                            f"FROM bill_payments WHERE patient_id IN ({marks}) "
-                            "AND substr(paid_at, 1, 10) BETWEEN ? AND ? GROUP BY patient_id",
+                cur.execute("SELECT bp.patient_id, COALESCE(SUM(bp.amount), 0) "
+                            "FROM bill_payments bp JOIN patients p ON p.id = bp.patient_id "
+                            f"WHERE bp.patient_id IN ({marks}) AND NOT {_LATER_PAY_SQL} "
+                            "AND substr(bp.paid_at, 1, 10) BETWEEN ? AND ? GROUP BY bp.patient_id",
                             list(chunk) + [start, end])
                 for r in cur.fetchall():
                     b = bills.get(r[0])
@@ -9134,26 +9148,21 @@ def _real_sales(patient_ids, start: str = "", end: str = ""):
     return bills, out_cost
 
 
-def _due_collections(start: str, end: str) -> dict:
-    """{pid: (amount, last paid date)} - money received inside the range for
-    bills that were registered BEFORE it (old dues collected, or later refunds)."""
+def _due_collections(start: str, end: str) -> list:
+    """[(pid, amount, last paid_at)] - one entry per bill per day for money received
+    after registration (dues collected, or later refunds) inside the range."""
     if not (start and end):
-        return {}
+        return []
     conn, cur = _billing_conn()
     try:
         cur.execute(
             "SELECT bp.patient_id, SUM(CASE WHEN bp.kind = 'refund' THEN -bp.amount ELSE bp.amount END), "
-            "MAX(substr(bp.paid_at, 1, 10)) "
-            "FROM bill_payments bp JOIN patients p ON p.id = bp.patient_id "
+            "MAX(bp.paid_at) FROM bill_payments bp JOIN patients p ON p.id = bp.patient_id "
             "WHERE (p.is_cancelled IS NULL OR p.is_cancelled = 0) "
-            "AND substr(bp.paid_at, 1, 10) BETWEEN ? AND ? AND substr(p.created_at, 1, 10) < ? "
-            "GROUP BY bp.patient_id", (start, end, start))
-        out = {}
-        for r in cur.fetchall():
-            amount = round(float(r[1] or 0), 2)
-            if abs(amount) > 0.004:
-                out[r[0]] = (amount, str(r[2]))
-        return out
+            f"AND substr(bp.paid_at, 1, 10) BETWEEN ? AND ? AND {_LATER_PAY_SQL} "
+            "GROUP BY bp.patient_id, substr(bp.paid_at, 1, 10)", (start, end))
+        rows = [(r[0], round(float(r[1] or 0), 2), str(r[2])) for r in cur.fetchall()]
+        return [r for r in rows if abs(r[1]) > 0.004]
     finally:
         conn.close()
 
@@ -16306,8 +16315,12 @@ def _render_billing_reports(request, date_from, date_to, cashier):
             label = "Refund"
         else:
             # Paid after the registration day = due collection, even if it is the first payment.
-            later_day = pid in info and day > info[pid]["created_raw"][:10]
-            label = "Due collection" if (pid in seen or later_day) else "Bill payment"
+            try:
+                gap = (datetime.fromisoformat(str(at)[:19])
+                       - datetime.fromisoformat(info[pid]["created_raw"][:19])).total_seconds()
+            except (KeyError, ValueError):
+                gap = 0
+            label = "Due collection" if (pid in seen or abs(gap) > _REG_PAY_SECONDS) else "Bill payment"
             seen.add(pid)
         if d1 <= day <= d2 and not cancelled:
             sales += -amount if label == "Refund" else amount
@@ -20484,7 +20497,7 @@ def sales_analytics_page(
         # Old bills whose due was received inside this date range: show ONLY
         # the money received, dated on the day it was received.
         collected = _due_collections(start_date, end_date)
-        for chunk in _in_chunks(list(collected)):
+        for chunk in _in_chunks(list({c[0] for c in collected})):
             sql = f"""
                 SELECT p.id as patient_id, p.title, p.name, p.created_at, p.manual_bill_no,
                        p.doctor as doctor_code, COALESCE(d.name, p.doctor, 'Not Specified') as doctor_name,
@@ -20504,15 +20517,18 @@ def sales_analytics_page(
                 sql += " AND COALESCE(p.center, p.collecting_center) = ?"
                 params.append(center)
             cursor.execute(sql + " GROUP BY p.id ORDER BY p.id DESC", params)
-            for row in cursor.fetchall():
-                r = dict(row)
-                amount, paid_day = collected[r["patient_id"]]
+            found = {row["patient_id"]: dict(row) for row in cursor.fetchall()}
+            for pid, amount, paid_at in collected:
+                if pid not in found:
+                    continue
+                r = dict(found[pid])
                 label = "DUE RECEIVED" if amount > 0 else "REFUND"
                 r.update({"gross": 0.0, "discount": 0.0, "due": 0.0, "later": 0.0, "outlab": 0.0,
                           "due_received": amount, "amount": amount, "real": amount,
                           "tests_performed": f"{label} (bill date {str(r['created_at'])[:10]}) - {r['tests_performed'] or ''}",
-                          "created_at": paid_day})
+                          "created_at": paid_at})
                 sales_rows.append(r)
+        sales_rows.sort(key=lambda x: str(x["created_at"] or ""), reverse=True)
         grand_total = sum(r["amount"] for r in sales_rows)
     except Exception as e:
         sales_rows = []
@@ -20618,7 +20634,7 @@ def sales_analytics_page(
     if any(r["outlab"] for r in sales_rows):
         money_cols.append(("outlab", "Out Lab"))
     if any(r["later"] for r in sales_rows):
-        money_cols.append(("later", "Paid Other Day"))
+        money_cols.append(("later", "Paid Later"))
     if any(r["due_received"] for r in sales_rows):
         money_cols.append(("due_received", "Due Received"))
     money_cols.append(("amount", "Real Sale"))
