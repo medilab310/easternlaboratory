@@ -4446,8 +4446,10 @@ def dashboard(request: Request):
                 "AND (is_cancelled IS NULL OR is_cancelled = 0)",
                 (today.isoformat(),),
             )
-            bills, _ = _real_sales([r[0] for r in cursor.fetchall()])
-            today_revenue = float(sum(x["real"] for x in bills.values()))
+            day = today.isoformat()
+            bills, _ = _real_sales([r[0] for r in cursor.fetchall()], day, day)
+            today_revenue = float(sum(x["real"] for x in bills.values())
+                                  + sum(v[0] for v in _due_collections(day, day).values()))
         except Exception:
             today_revenue = None
 
@@ -4521,7 +4523,7 @@ def dashboard(request: Request):
         {"label": "Pending Reports", "value": str(pending_reports), "sub": "patients awaiting results", "tone": "warn", "icon": "fa-hourglass-half"},
     ]
     if today_revenue is not None:
-        status_slides.append({"label": "Today's Revenue", "value": f"Rs. {today_revenue:,.0f}", "sub": "real sale from today's bills (due not included)", "tone": "ok", "icon": "fa-sack-dollar"})
+        status_slides.append({"label": "Today's Revenue", "value": f"Rs. {today_revenue:,.0f}", "sub": "money received today (incl. old dues collected)", "tone": "ok", "icon": "fa-sack-dollar"})
 
     recent_rows = ""
     if recent_patients:
@@ -6036,9 +6038,14 @@ def reports_page(request: Request, start_date: str = "", end_date: str = "", rep
             
             cursor.execute(f"SELECT id, doctor FROM patients WHERE {date_filter_sql}", params)
             results = cursor.fetchall()
-            bills, _ = _real_sales([r[0] for r in results])
+            bills, _ = _real_sales([r[0] for r in results], start_date, end_date)
 
             groups = {}
+            collected = _due_collections(start_date, end_date)
+            for chunk in _in_chunks(list(collected)):
+                cursor.execute(f"SELECT id, doctor FROM patients WHERE id IN ({','.join('?' * len(chunk))})", list(chunk))
+                for p_id, doc_name in cursor.fetchall():
+                    groups.setdefault(doc_name or 'Not Specified', [0, 0.0])[1] += collected[p_id][0]
             for p_id, doc_name in results:
                 g = groups.setdefault(doc_name or 'Not Specified', [0, 0.0])
                 g[0] += 1
@@ -6083,9 +6090,14 @@ def reports_page(request: Request, start_date: str = "", end_date: str = "", rep
             
             cursor.execute(f"SELECT id, center FROM patients WHERE {date_filter_sql}", params)
             results = cursor.fetchall()
-            bills, _ = _real_sales([r[0] for r in results])
+            bills, _ = _real_sales([r[0] for r in results], start_date, end_date)
 
             groups = {}
+            collected = _due_collections(start_date, end_date)
+            for chunk in _in_chunks(list(collected)):
+                cursor.execute(f"SELECT id, center FROM patients WHERE id IN ({','.join('?' * len(chunk))})", list(chunk))
+                for p_id, center_name in cursor.fetchall():
+                    groups.setdefault(center_name or 'Main Lab', [0, 0.0])[1] += collected[p_id][0]
             for p_id, center_name in results:
                 g = groups.setdefault(center_name or 'Main Lab', [0, 0.0])
                 g[0] += 1
@@ -6106,18 +6118,28 @@ def reports_page(request: Request, start_date: str = "", end_date: str = "", rep
             
             query = f"SELECT id, title, name, phone, doctor, center FROM patients WHERE {date_filter_sql} ORDER BY id DESC"
             cursor.execute(query, params)
-            results = cursor.fetchall()
-            bills, _ = _real_sales([r[0] for r in results])
+            results = list(cursor.fetchall())
+            bills, _ = _real_sales([r[0] for r in results], start_date, end_date)
             total_real = 0.0
+
+            # Old bills with a due received in this period: only that amount.
+            collected = _due_collections(start_date, end_date)
+            for chunk in _in_chunks(list(collected)):
+                cursor.execute("SELECT id, title, name, phone, doctor, center FROM patients "
+                               f"WHERE id IN ({','.join('?' * len(chunk))}) ORDER BY id DESC", list(chunk))
+                for row in cursor.fetchall():
+                    results.append(row)
+                    bills[row[0]] = {"real": collected[row[0]][0], "due_row": True}
             
             for r in results:
                 p_id, title, name, phone, doctor, center = r
                 real = bills.get(p_id, {}).get("real", 0.0)
+                due_tag = " <small>(Due received)</small>" if bills.get(p_id, {}).get("due_row") else ""
                 total_real += real
                 table_rows += f"""
                 <tr style="border-bottom: 1px solid var(--border-color);">
                     <td style="padding: 10px;">#{p_id}</td>
-                    <td style="padding: 10px; font-weight: bold;">{title} {name}</td>
+                    <td style="padding: 10px; font-weight: bold;">{title} {name}{due_tag}</td>
                     <td style="padding: 10px;">{phone if phone else 'N/A'}</td>
                     <td style="padding: 10px;">{doctor if doctor else 'N/A'}</td>
                     <td style="padding: 10px;">{center if center else 'Main Lab'}</td>
@@ -9066,8 +9088,10 @@ _OS_SALES_PRICE = (
 
 # Real sale = bill - discount - unpaid due - out lab cost. Used by the Dashboard,
 # Sales & Financial Analytics and Reports & Analytics so they always agree.
-def _real_sales(patient_ids):
-    """({pid: {gross, discount, due, outlab, real, ratio}}, {(pid, test_id): out lab cost})"""
+def _real_sales(patient_ids, start: str = "", end: str = ""):
+    """({pid: {gross, discount, due, later, outlab, real, ratio}}, {(pid, test_id): out lab cost})
+    With start + end, money counts on the day it was received: "real" holds only the
+    payments dated inside the range, "later" holds what was paid outside it."""
     bills, out_cost = {}, {}
     ids = list(patient_ids)
     if not ids:
@@ -9086,8 +9110,21 @@ def _real_sales(patient_ids):
                 due = 0.0 if b["status"] == "Legacy" else max(b["due"], 0.0)
                 paid_part = round(b["net"] - due, 2)
                 bills[b["pid"]] = {"gross": b["gross"], "discount": b["discount"], "due": due,
-                                   "outlab": 0.0, "real": paid_part,
+                                   "outlab": 0.0, "real": paid_part, "later": 0.0,
                                    "ratio": paid_part / b["gross"] if b["gross"] > 0 else 0.0}
+                if start and end and b["status"] != "Legacy":
+                    bills[b["pid"]]["real"] = 0.0
+                    bills[b["pid"]]["later"] = b["paid"]
+            if start and end:
+                cur.execute("SELECT patient_id, COALESCE(SUM(CASE WHEN kind = 'refund' THEN -amount ELSE amount END), 0) "
+                            f"FROM bill_payments WHERE patient_id IN ({marks}) "
+                            "AND substr(paid_at, 1, 10) BETWEEN ? AND ? GROUP BY patient_id",
+                            list(chunk) + [start, end])
+                for r in cur.fetchall():
+                    b = bills.get(r[0])
+                    if b:
+                        b["real"] = round(float(r[1] or 0), 2)
+                        b["later"] = round(b["later"] - b["real"], 2)
     finally:
         conn.close()
     for (pid, _tid), cost in out_cost.items():
@@ -9095,6 +9132,30 @@ def _real_sales(patient_ids):
             bills[pid]["outlab"] += cost
             bills[pid]["real"] -= cost
     return bills, out_cost
+
+
+def _due_collections(start: str, end: str) -> dict:
+    """{pid: (amount, last paid date)} - money received inside the range for
+    bills that were registered BEFORE it (old dues collected, or later refunds)."""
+    if not (start and end):
+        return {}
+    conn, cur = _billing_conn()
+    try:
+        cur.execute(
+            "SELECT bp.patient_id, SUM(CASE WHEN bp.kind = 'refund' THEN -bp.amount ELSE bp.amount END), "
+            "MAX(substr(bp.paid_at, 1, 10)) "
+            "FROM bill_payments bp JOIN patients p ON p.id = bp.patient_id "
+            "WHERE (p.is_cancelled IS NULL OR p.is_cancelled = 0) "
+            "AND substr(bp.paid_at, 1, 10) BETWEEN ? AND ? AND substr(p.created_at, 1, 10) < ? "
+            "GROUP BY bp.patient_id", (start, end, start))
+        out = {}
+        for r in cur.fetchall():
+            amount = round(float(r[1] or 0), 2)
+            if abs(amount) > 0.004:
+                out[r[0]] = (amount, str(r[2]))
+        return out
+    finally:
+        conn.close()
 
 
 _OS_CSS = _ADM_CSS + """
@@ -16233,7 +16294,8 @@ def _render_billing_reports(request, date_from, date_to, cashier):
     finally:
         conn.close()
     info = {b["pid"]: b for b in bills}
-    last, seen, users, methods, rows = {}, set(), set(), {}, []
+    seen, users, methods, rows = set(), set(), {}, []
+    sales = 0.0
     total = {"Bill payment": 0.0, "Due collection": 0.0, "Refund": 0.0}
     cash_in_hand = 0.0
     for pid, kind, amount, method, user, at, remarks, title, name, phone, cancelled in pays:
@@ -16243,9 +16305,12 @@ def _render_billing_reports(request, date_from, date_to, cashier):
         if kind == "refund":
             label = "Refund"
         else:
-            label = "Due collection" if pid in seen else "Bill payment"
+            # Paid after the registration day = due collection, even if it is the first payment.
+            later_day = pid in info and day > info[pid]["created_raw"][:10]
+            label = "Due collection" if (pid in seen or later_day) else "Bill payment"
             seen.add(pid)
-            last[pid] = day
+        if d1 <= day <= d2 and not cancelled:
+            sales += -amount if label == "Refund" else amount
         if not d1 <= day <= d2 or (cashier and user != cashier):
             continue
         signed = -amount if label == "Refund" else amount
@@ -16260,8 +16325,6 @@ def _render_billing_reports(request, date_from, date_to, cashier):
                     f'<td><a href="/billing?pid={pid}">{e(_bill_ref(pid))}</a></td>'
                     f'<td>{e(title)} {e(name)}<br><small>{e(phone)}</small></td><td><b>{label}</b><br><small>{e(method)} {e(remarks)}</small></td>'
                     f'<td>{e(user)}</td><td>{b["net"] if b else 0:,.2f}</td><td><b>{signed:,.2f}</b></td><td>{state}</td></tr>')
-    sales = sum(b["net"] for b in bills if b["status"] in ("Paid", "Overpaid")
-                and d1 <= last.get(b["pid"], b["created_raw"][:10]) <= d2)
     pending = sum(r["due"] for r in due)
     net = total["Bill payment"] + total["Due collection"] - total["Refund"]
     cards = [("Bill payments", total["Bill payment"], "#0d47a1"), ("Due collections", total["Due collection"], "#00796b"),
@@ -16284,7 +16347,7 @@ def _render_billing_reports(request, date_from, date_to, cashier):
              '<button type="button" onclick="window.print()">Print report</button></form>'
              f'<div id="rep"><h3>{html.escape(cashier or "All users")}: {d1} to {d2}</h3>'
              f'<div style="display:flex;gap:10px;flex-wrap:wrap">{card_html}</div>'
-             + _bar("Sales (fully paid bills, all users)", sales, top, "#146c2e")
+             + _bar("Sales (money received, all users)", sales, top, "#146c2e")
              + _bar("Due balance now (all users)", pending, top, "#b3261e")
              + "".join(_bar(html.escape(k), v, top, "#c77700") for k, v in methods.items())
              + '<input placeholder="Search patient, phone or ref" style="width:100%;height:40px;padding:0 10px;margin-top:8px" '
@@ -20412,10 +20475,44 @@ def sales_analytics_page(
             ORDER BY p.id DESC
         """, where_params)
         sales_rows = [dict(r) for r in cursor.fetchall()]
-        bills, _ = _real_sales([r["patient_id"] for r in sales_rows])
+        bills, _ = _real_sales([r["patient_id"] for r in sales_rows], start_date, end_date)
         for r in sales_rows:
             r.update(bills[r["patient_id"]])
             r["amount"] = r["real"]
+            r["due_received"] = 0.0
+
+        # Old bills whose due was received inside this date range: show ONLY
+        # the money received, dated on the day it was received.
+        collected = _due_collections(start_date, end_date)
+        for chunk in _in_chunks(list(collected)):
+            sql = f"""
+                SELECT p.id as patient_id, p.title, p.name, p.created_at, p.manual_bill_no,
+                       p.doctor as doctor_code, COALESCE(d.name, p.doctor, 'Not Specified') as doctor_name,
+                       COALESCE(p.center, p.collecting_center, 'Main Branch') as center_name,
+                       GROUP_CONCAT(COALESCE(NULLIF(t.test_code, ''), t.test_name), ', ') as tests_performed
+                FROM patients p
+                LEFT JOIN patient_assigned_tests pat ON pat.patient_id = p.id
+                LEFT JOIN tests t ON t.id = pat.test_id
+                LEFT JOIN doctors d ON d.code = p.doctor
+                WHERE p.id IN ({",".join("?" * len(chunk))})
+            """
+            params = list(chunk)
+            if doctor and doctor != "all":
+                sql += " AND p.doctor = ?"
+                params.append(doctor)
+            if center and center != "all":
+                sql += " AND COALESCE(p.center, p.collecting_center) = ?"
+                params.append(center)
+            cursor.execute(sql + " GROUP BY p.id ORDER BY p.id DESC", params)
+            for row in cursor.fetchall():
+                r = dict(row)
+                amount, paid_day = collected[r["patient_id"]]
+                label = "DUE RECEIVED" if amount > 0 else "REFUND"
+                r.update({"gross": 0.0, "discount": 0.0, "due": 0.0, "later": 0.0, "outlab": 0.0,
+                          "due_received": amount, "amount": amount, "real": amount,
+                          "tests_performed": f"{label} (bill date {str(r['created_at'])[:10]}) - {r['tests_performed'] or ''}",
+                          "created_at": paid_day})
+                sales_rows.append(r)
         grand_total = sum(r["amount"] for r in sales_rows)
     except Exception as e:
         sales_rows = []
@@ -20486,6 +20583,23 @@ def sales_analytics_page(
     cancelled_count = len(cancelled_rows)
     cancelled_total = sum((r["amount"] or 0) for r in cancelled_rows)
 
+    # A doctor / center may have only old-due collections in this period.
+    doctor_summary_rows = [dict(r) for r in doctor_summary_rows]
+    center_summary_rows = [dict(r) for r in center_summary_rows]
+    seen_doctors = {r["doctor_code"] for r in doctor_summary_rows}
+    seen_centers = {r["center_name"] or "Main Branch" for r in center_summary_rows}
+    for r in sales_rows:
+        if r["doctor_code"] not in seen_doctors:
+            seen_doctors.add(r["doctor_code"])
+            cursor.execute("SELECT COALESCE(commission_rate, 0) FROM doctors WHERE code = ?", (r["doctor_code"],))
+            rate_row = cursor.fetchone()
+            doctor_summary_rows.append({"doctor_code": r["doctor_code"], "doctor_name": r["doctor_name"],
+                                        "patient_count": 0, "tests_count": 0,
+                                        "commission_rate": rate_row[0] if rate_row else 0})
+        if (r["center_name"] or "Main Branch") not in seen_centers:
+            seen_centers.add(r["center_name"] or "Main Branch")
+            center_summary_rows.append({"center_name": r["center_name"], "patient_count": 0, "tests_dispatched": 0})
+
     conn.close()
 
     # ---- Build option HTML ----
@@ -20503,6 +20617,10 @@ def sales_analytics_page(
     money_cols = [("gross", "Bill"), ("discount", "Discount"), ("due", "Due")]
     if any(r["outlab"] for r in sales_rows):
         money_cols.append(("outlab", "Out Lab"))
+    if any(r["later"] for r in sales_rows):
+        money_cols.append(("later", "Paid Other Day"))
+    if any(r["due_received"] for r in sales_rows):
+        money_cols.append(("due_received", "Due Received"))
     money_cols.append(("amount", "Real Sale"))
     ncols = 6 + len(money_cols)
     money_head = "".join(f"<th style='text-align:right;'>{label} (LKR)</th>" for _, label in money_cols)
@@ -20749,7 +20867,7 @@ def sales_analytics_page(
             .tab-link {{ padding: 9px 18px; border-radius: 20px; text-decoration: none; font-size: 13px; font-weight: bold; background: #e2e8f0; color: #334155; }}
             .tab-link.active {{ background: var(--header-bg); color: white; }}
             .tab-link.cancelled-tab.active {{ background: #c0392b; }}
-            .summary-cards {{ display: flex; gap: 16px; margin-bottom: 18px; }}
+            .summary-cards {{ display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 18px; }}
             .summary-card {{ background: var(--card-bg); border: 1px solid var(--border-color); border-left: 4px solid #c0392b; border-radius: 10px; padding: 16px 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); min-width: 220px; }}
             .summary-card-label {{ font-size: 12px; font-weight: bold; color: var(--text-muted); text-transform: uppercase; margin-bottom: 6px; }}
             .summary-card-value {{ font-size: 24px; font-weight: bold; color: var(--text-main); }}
