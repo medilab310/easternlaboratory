@@ -9691,10 +9691,13 @@ def outsource_patient(request: Request, pid: int, msg: str = "", err: int = 0):
         for r in cursor.fetchall():
             last[r[0]] = (r[1], float(r[2]))
     counts = _os_counts(cursor)
+    report_card = _os_report_card(cursor, pid, orders)
+    conn.commit()
     conn.close()
 
     who = (str(p.get("title") or "") + " " + str(p.get("name") or "")).strip()
     rows = ""
+    remove_forms = ""
     can_send = False
     for t in tests:
         tid = t["test_id"]
@@ -9707,8 +9710,10 @@ def outsource_patient(request: Request, pid: int, msg: str = "", err: int = 0):
                 act = ""
             else:
                 st = '<span class="os-pill w">Awaiting report</span>'
-                act = (f'<form method="post" action="/outsource/remove/{o["id"]}" onsubmit="return confirm(\'Remove this out-lab entry?\')" style="margin:0;">'
-                       '<button class="adm-btn sm del">Remove</button></form>')
+                # the form itself sits outside the send form: HTML does not allow a form inside a form
+                remove_forms += (f'<form id="osRemove{o["id"]}" method="post" action="/outsource/remove/{o["id"]}" '
+                                 'onsubmit="return confirm(\'Remove this out-lab entry?\')"></form>')
+                act = f'<button class="adm-btn sm del" type="submit" form="osRemove{o["id"]}">Remove</button>'
             rows += (f'<tr><td></td><td><b>{esc(t["test_name"])}</b><div class="os-sub">{esc(t.get("specimen") or "")}</div></td>'
                      f'<td class="adm-num">{_os_money(price)}</td><td>{esc(o["lab_name"])}<div class="os-sub">sent {esc(str(o.get("sent_at") or "")[:10])}</div></td>'
                      f'<td class="adm-num">{_os_money(comm)}</td><td class="adm-num"><b>{_os_money(o["out_price"])}</b></td><td>{st}</td><td>{act}</td></tr>')
@@ -9775,7 +9780,7 @@ var _l=document.getElementById('osLab'); if(_l) _l.addEventListener('change',osC
         f'<tbody>{rows}</tbody></table></div>'
         '<p class="os-sub" style="margin-top:8px;">Tick the tests that go out and choose the lab. Our commission is worked out from the lab\'s commission %, '
         'the rest is what we pay the out lab. Only the commission is added to your sales.</p></div>'
-        + bill + '</div></form></div>' + js)
+        + bill + '</div></form></div>' + remove_forms + report_card + js)
     return _os_shell(body, msg, bool(err), tab="patients", counts=counts)
 
 
@@ -9887,6 +9892,203 @@ def outsource_unreceive(request: Request, oid: int):
     conn.commit()
     conn.close()
     return _os_back("done", "Moved back to Pending Reports.")
+
+
+# ---------------------------------------------- out lab PDF reports
+# The PDF is kept in the database (base64), because a serverless host does not
+# keep uploaded files. 4 MB is just under the host's request size limit.
+_OS_PDF_MAX = 4 * 1024 * 1024
+
+
+def _os_ensure_report_table(cursor):
+    cursor.execute(
+        "CREATE TABLE IF NOT EXISTS outsource_reports ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, patient_id INTEGER NOT NULL, order_ids TEXT NOT NULL, "
+        "token TEXT UNIQUE NOT NULL, pdf_b64 TEXT NOT NULL, uploaded_at TEXT, uploaded_by TEXT)")
+
+
+def _os_report_tests(cursor, patient_id: int, order_ids: str) -> str:
+    ids = [int(x) for x in str(order_ids or "").split(",") if x.isdigit()]
+    if not ids:
+        return ""
+    cursor.execute(_OS_ORDER_SQL + "WHERE o.patient_id = ? AND o.id IN (" + ",".join("?" * len(ids)) + ")",
+                   [patient_id] + ids)
+    return ", ".join(dict(r)["test_name"] for r in cursor.fetchall())
+
+
+def _os_report_card(cursor, pid: int, orders: dict) -> str:
+    esc = lambda v: html.escape(str(v if v is not None else ""), quote=True)
+    if not orders:
+        return ""
+    _os_ensure_report_table(cursor)
+    cursor.execute("SELECT id, order_ids, token, uploaded_at, uploaded_by FROM outsource_reports "
+                   "WHERE patient_id = ? ORDER BY id DESC", (pid,))
+    saved = [dict(r) for r in cursor.fetchall()]
+    rows = ""
+    for r in saved:
+        names = _os_report_tests(cursor, pid, r["order_ids"])
+        if not names:
+            continue
+        rows += (f'<tr><td><b>{esc(names)}</b><div class="os-sub">{esc(r["uploaded_at"])} - {esc(r["uploaded_by"])}</div></td>'
+                 f'<td style="text-align:right;white-space:nowrap;">'
+                 f'<a class="adm-btn sm ghost" target="_blank" href="/public-report/outlab/{esc(r["token"])}/download">View PDF</a> '
+                 f'<a class="adm-btn sm" target="_blank" href="/outsource/report-whatsapp/{r["id"]}">WhatsApp</a> '
+                 f'<form method="post" action="/outsource/report-delete/{r["id"]}" style="display:inline;" '
+                 'onsubmit="return confirm(\'Delete this PDF? The patient link will stop working.\')">'
+                 '<button class="adm-btn sm del">Delete</button></form></td></tr>')
+    picks = "".join(
+        f'<label style="display:inline-flex;gap:5px;align-items:center;margin:0 14px 6px 0;">'
+        f'<input type="checkbox" name="order_ids" value="{o["id"]}"> {esc(o["test_name"])}</label>'
+        for o in orders.values())
+    return ('<div class="adm-card"><h3>Out Lab Report (PDF)</h3>'
+            f'<form method="post" action="/outsource/report-upload/{pid}" enctype="multipart/form-data">'
+            f'<div>{picks}</div>'
+            '<input type="file" name="pdf" accept="application/pdf,.pdf" required> '
+            '<button class="adm-btn" type="submit">Upload report</button>'
+            '<div class="os-sub" style="margin-top:6px;">Tick the tests that are in this PDF. Maximum size 4 MB.</div></form>'
+            + (f'<table class="adm-table" style="margin-top:10px;"><tbody>{rows}</tbody></table>' if rows else "")
+            + '</div>')
+
+
+@app.post("/outsource/report-upload/{pid}")
+async def outsource_report_upload(request: Request, pid: int):
+    denied = _os_denied(request)
+    if denied:
+        return denied
+    back = f"/outsource/patient/{pid}"
+    form = await request.form()
+    ids = [int(x) for x in form.getlist("order_ids") if str(x).isdigit()]
+    if not ids:
+        return _os_back("", "Tick the tests that are in this PDF.", True, back)
+    f = form.get("pdf")
+    data = await f.read(_OS_PDF_MAX + 1) if hasattr(f, "read") else b""
+    if not data.startswith(b"%PDF"):
+        return _os_back("", "Choose a PDF file.", True, back)
+    if len(data) > _OS_PDF_MAX:
+        return _os_back("", "The PDF is larger than 4 MB. Compress it and upload again.", True, back)
+    user = get_current_user(request) or {}
+    who = str(user.get("username") or "staff")
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    _ensure_outsource_tables(cursor)
+    _os_ensure_report_table(cursor)
+    # only this patient's own out-lab entries are accepted
+    cursor.execute("SELECT id FROM outsource_orders WHERE patient_id = ? AND status IN ('Sent','Received') AND id IN ("
+                   + ",".join("?" * len(ids)) + ")", [pid] + ids)
+    ids = [r[0] for r in cursor.fetchall()]
+    if not ids:
+        conn.close()
+        return _os_back("", "Out-lab entry not found.", True, back)
+    cursor.execute(
+        "INSERT INTO outsource_reports (patient_id, order_ids, token, pdf_b64, uploaded_at, uploaded_by) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (pid, ",".join(str(i) for i in ids), uuid.uuid4().hex + uuid.uuid4().hex,
+         base64.b64encode(data).decode("ascii"), _os_today(), who))
+    cursor.execute(
+        "UPDATE outsource_orders SET status = 'Received', received_at = ?, received_by = ? "
+        "WHERE status = 'Sent' AND id IN (" + ",".join("?" * len(ids)) + ")", [_os_today(), who] + ids)
+    conn.commit()
+    conn.close()
+    return _os_back("", "Report uploaded.", False, back)
+
+
+@app.post("/outsource/report-delete/{rid}")
+def outsource_report_delete(request: Request, rid: int):
+    denied = _os_denied(request)
+    if denied:
+        return denied
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    _os_ensure_report_table(cursor)
+    cursor.execute("SELECT patient_id FROM outsource_reports WHERE id = ?", (rid,))
+    r = cursor.fetchone()
+    if r:
+        cursor.execute("DELETE FROM outsource_reports WHERE id = ?", (rid,))
+        conn.commit()
+    conn.close()
+    if not r:
+        return _os_back("patients", "Report not found.", True)
+    return _os_back("", "Report deleted.", False, f"/outsource/patient/{r[0]}")
+
+
+@app.get("/outsource/report-whatsapp/{rid}")
+def outsource_report_whatsapp(request: Request, rid: int):
+    denied = _os_denied(request)
+    if denied:
+        return denied
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    _os_ensure_report_table(cursor)
+    cursor.execute(
+        "SELECT r.token, p.title, p.name, p.phone, COALESCE(p.is_cancelled, 0) AS cancelled "
+        "FROM outsource_reports r JOIN patients p ON p.id = r.patient_id WHERE r.id = ?", (rid,))
+    row = cursor.fetchone()
+    conn.close()
+    if not row or row["cancelled"]:
+        return _os_back("patients", "Report not found or bill cancelled.", True)
+    url = f"{_public_base_url(request)}/public-report/outlab/{row['token']}"
+    message = (
+        f"{_wa_greeting(row['title'], row['name'])}\n\n"
+        "Your test report from Eastern Laboratory Services is now ready.\n"
+        "You can view and download your report using this secure link:\n"
+        f"🔗 {url}\n\n"
+        "Thank you for choosing Eastern Laboratory Services.\n"
+        "Best regards,\nEastern Laboratory Services")
+    phone = normalize_wa_phone(row["phone"])
+    wa = "https://api.whatsapp.com/send?" + (f"phone={phone}&" if phone else "") + f"text={quote(message)}"
+    return RedirectResponse(url=wa, status_code=303)
+
+
+def _os_public_report(token: str):
+    """(row, None) for a valid patient link, else (None, message page)."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    _ensure_outsource_tables(cursor)
+    _os_ensure_report_table(cursor)
+    cursor.execute(
+        "SELECT r.patient_id, r.order_ids, r.pdf_b64 FROM outsource_reports r "
+        "JOIN patients p ON p.id = r.patient_id WHERE r.token = ? AND COALESCE(p.is_cancelled, 0) = 0", (token,))
+    row = cursor.fetchone()
+    row = dict(row) if row else None
+    if row:
+        row["tests"] = _os_report_tests(cursor, row["patient_id"], row["order_ids"])
+    conn.close()
+    if not row or not row["tests"]:
+        return None, _public_message_page(
+            "Report link invalid",
+            "This report link is invalid or no longer available. Please contact the laboratory.", 404)
+    blocked = _due_block(row["patient_id"])
+    if blocked:
+        return None, blocked
+    return row, None
+
+
+@app.get("/public-report/outlab/{token}", response_class=HTMLResponse)
+def outsource_public_report(token: str):
+    row, error = _os_public_report(token)
+    if error:
+        return error
+    safe = html.escape(token, quote=True)
+    return HTMLResponse(
+        '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1"><title>Your report</title></head>'
+        '<body style="font-family:Arial,sans-serif;background:#f4f7fe;color:#1b2559;margin:0;padding:40px 16px;text-align:center;">'
+        '<div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:32px 20px;max-width:420px;margin:auto;">'
+        '<h2 style="margin:0 0 8px;font-size:20px;">Your report is ready</h2>'
+        f'<p style="color:#64748b;font-size:14px;">{html.escape(row["tests"])}</p>'
+        f'<a href="/public-report/outlab/{safe}/download" style="display:inline-block;background:#0f4c81;color:#fff;'
+        'padding:13px 30px;border-radius:8px;text-decoration:none;font-weight:bold;">&#128196; Download PDF</a>'
+        '</div></body></html>')
+
+
+@app.get("/public-report/outlab/{token}/download")
+def outsource_public_report_download(token: str):
+    row, error = _os_public_report(token)
+    if error:
+        return error
+    name = f"Report_{REF_PREFIX}-{int(row['patient_id']):04d}.pdf"
+    return Response(content=base64.b64decode(row["pdf_b64"]), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 # --------------------------------------------------------------- labs
