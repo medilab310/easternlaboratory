@@ -8003,7 +8003,6 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
     <body>
         <form id="regForm" class="{wrap_cls}" action="/add-patient" method="post" {on_submit}>
         <div class="reg-col">
-        {package_box_html}
         <div class="form-card">
             <a href="/dashboard" class="back-link">&larr; Back to Dashboard</a>
             <h2>
@@ -8083,6 +8082,7 @@ body {{ font-family: 'Inter','Segoe UI',Arial,sans-serif; font-size: 14px; paddi
 
                 {save_btn}
         </div>
+        {package_box_html}
         </div>
         {cash_html}
         </form>
