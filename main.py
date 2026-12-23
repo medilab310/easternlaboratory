@@ -15584,7 +15584,7 @@ _BILLING_JS = r"""
       hint.textContent = c.cash > 0 ? 'Partial payment: Rs. ' + fmt(c.cash) + ' will be received now and Rs. ' + fmt(c.remain) + ' will stay DUE.' : 'No cash entered: the bill will be saved as DUE (Rs. ' + fmt(c.due) + ').';
     }
     var done = b.cancelled;
-    $('btnSave').disabled = done || S.busy; $('btnPrint').disabled = false;
+    $('btnSave').disabled = $('btnPrint').disabled = done || S.busy;
     $('btnCancel').style.display = (S.canCancel && !b.cancelled) ? '' : 'none';
     $('btnRefund').style.display = (S.canCancel && !b.cancelled && c.due < -0.005) ? '' : 'none';
     // payment history
@@ -15700,7 +15700,7 @@ _BILLING_JS = r"""
         '\n\nContinue and save this payment?';
       if (!window.confirm(confirmText)) return;
     }
-    S.busy = true; $('btnSave').disabled = true;
+    S.busy = true; $('btnSave').disabled = $('btnPrint').disabled = true;
     var w = printAfter ? openBlank() : null;
     post('/api/billing/pay', { patient_id: b.pid, discount: c.disc, tendered: c.cash, method: $('cbMethod').value, remarks: $('cbRemarks').value }).then(function (d) {
       S.busy = false;
@@ -15825,7 +15825,7 @@ _BILLING_JS = r"""
     });
     $('cbCash').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); save(true); } });
     $('cbCash').addEventListener('focus', function () { this.select(); });
-    $('btnPrint').addEventListener('click', printBill);
+    $('btnPrint').addEventListener('click', function () { save(false); });
     $('btnSave').addEventListener('click', function () { save(true); });
     $('btnClear').addEventListener('click', clearAll);
     $('btnWa').addEventListener('click', function () {
@@ -15839,7 +15839,7 @@ _BILLING_JS = r"""
     $('mYes').addEventListener('click', confirmModal);
     $('btnFull').addEventListener('click', function () { resetCash(); renderPay(); renderReceipt(); $('cbCash').focus(); });
     document.addEventListener('keydown', function (e) {
-      if (e.key === 'F12') { e.preventDefault(); printBill(); }
+      if (e.key === 'F12') { e.preventDefault(); save(false); }
       else if (e.key === 'F10') { e.preventDefault(); save(true); }
       else if (e.key === 'F9') { e.preventDefault(); clearAll(); }
       else if (e.key === 'Escape' && modalMode) closeModal();
@@ -15959,7 +15959,7 @@ _BILLING_COUNTER_HTML = """
 
   <section class="cb-card cb-actions">
     <div class="cb-abtns">
-      <button id="btnPrint" type="button" class="cb-btn print"><i class="fa-solid fa-print"></i> PRINT BILL (F12)</button>
+      <button id="btnPrint" type="button" class="cb-btn print"><i class="fa-solid fa-floppy-disk"></i> SAVE ONLY (F12)</button>
       <button id="btnSave" type="button" class="cb-btn save"><i class="fa-solid fa-floppy-disk"></i> SAVE &amp; PRINT (F10)</button>
       <button id="btnClear" type="button" class="cb-btn clear"><i class="fa-solid fa-trash"></i> CLEAR (F9)</button>
     </div>
@@ -16151,6 +16151,11 @@ def _render_billing_summary(request: Request, day: str) -> str:
                     "WHERE substr(bp.paid_at, 1, 10) = ? ORDER BY bp.id DESC LIMIT 300", (day,))
         txns = cur.fetchall()
         pend_n, pend_amt = _billing_pending(cur, go_live)
+        cur.execute("SELECT COALESCE(SUM(bp.amount), 0), COUNT(DISTINCT bp.patient_id) FROM bill_payments bp "
+                    "JOIN patients p ON p.id = bp.patient_id WHERE (p.is_cancelled IS NULL OR p.is_cancelled = 0) "
+                    f"AND bp.kind <> 'refund' AND substr(bp.paid_at, 1, 10) = ? AND {_LATER_PAY_SQL}", (day,))
+        row = cur.fetchone()
+        due_got, due_got_n = _money(row[0]), int(row[1] or 0)
         selected_day = datetime.fromisoformat(day).date()
         week_start = (selected_day - timedelta(days=6)).isoformat()
         month_start = selected_day.replace(day=1).isoformat()
@@ -16166,6 +16171,7 @@ def _render_billing_summary(request: Request, day: str) -> str:
     disc = sum(b["discount"] for b in bills if b["status"] != "Legacy")
     net = sum(b["net"] for b in bills if b["status"] != "Legacy")
     cash_in = by_method.get("Cash", {}).get("in", 0.0) - by_method.get("Cash", {}).get("out", 0.0)
+    day_dues = [b["due"] for b in bills if b["status"] in ("Pending", "Partial")]
 
     def card(label, val, cls="", sub=""):
         return f'<div class="cb-kpi {cls}"><span>{label}</span><b>{val}</b>' + (f'<small>{sub}</small>' if sub else "") + "</div>"
@@ -16177,6 +16183,8 @@ def _render_billing_summary(request: Request, day: str) -> str:
         card("Refunded", f"Rs. {refunded:,.2f}", "r"),
         card("Net Collection", f"Rs. {collected - refunded:,.2f}", "g"),
         card("Cash in Drawer", f"Rs. {cash_in:,.2f}", "g", "Cash payments minus cash refunds"),
+        card("This Day's Due", f"Rs. {sum(day_dues):,.2f}", "r", f"{len(day_dues)} of this day's bills still unpaid"),
+        card("Due Collected", f"Rs. {due_got:,.2f}", "g", f"{due_got_n} bills - already included in Collected"),
         card("Outstanding Dues", f"Rs. {pend_amt:,.2f}", "r", f"{pend_n} unpaid / partly paid bills (all days)"),
         card("7-Day Net Collection", f"Rs. {week_net:,.2f}", "g", f"{week_start} to {day}"),
         card("Month-to-Date Net", f"Rs. {month_net:,.2f}", "g", f"{month_start} to {day}"),
