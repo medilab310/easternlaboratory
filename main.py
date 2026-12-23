@@ -18759,7 +18759,12 @@ def maintenance_page(request: Request, q: str = Query(""), msg: str = Query(""))
     else:
         cursor.execute("SELECT id, title, name, phone, created_at FROM patients ORDER BY id DESC LIMIT 100")
     patients = cursor.fetchall()
+    cursor.execute("SELECT COUNT(*) FROM patients")
+    patient_total = int(cursor.fetchone()[0])
     conn.close()
+
+    reset_note = (f"Disabled: {patient_total} patient(s) still exist. Delete them above first."
+                  if patient_total else "No patients left - ready to reset.")
 
     rows = "".join(
         f"""<tr>
@@ -18817,6 +18822,15 @@ def maintenance_page(request: Request, q: str = Query(""), msg: str = Query(""))
       <span style="color:#64748b;font-size:12px;">Showing the latest 100 matches.</span>
     </div>
   </form>
+  <form method="post" action="/maintenance/reset-numbering" style="margin-top:28px;border-top:1px solid #e2e8f0;padding-top:16px;">
+    <b>Go-live reset</b>
+    <p style="color:#64748b;font-size:13px;">Restarts the reference number from 1 and deletes all out-lab payments. Tests, prices, doctors and users are not changed. {reset_note}</p>
+    <div class="mt-actions">
+      <input type="text" name="confirm_text" placeholder='Type RESET to confirm' autocomplete="off" {"disabled" if patient_total else ""}>
+      <button class="mt-btn mt-del" type="submit" {"disabled style='opacity:.4'" if patient_total else ""}
+        onclick="return confirm('Restart numbering and delete all out-lab payments?');">Reset numbering</button>
+    </div>
+  </form>
 </div></div></body></html>"""
 
 
@@ -18845,6 +18859,38 @@ async def maintenance_delete_patients(request: Request):
     conn.commit()
     conn.close()
     return RedirectResponse(url="/maintenance?msg=" + quote(f"Deleted {len(ids)} patient(s)."), status_code=303)
+
+
+@app.post("/maintenance/reset-numbering")
+async def maintenance_reset_numbering(request: Request):
+    if not _maintenance_admin_ok(request):
+        return render_locked_page("Maintenance")
+
+    def back(text):
+        return RedirectResponse(url="/maintenance?msg=" + quote(text), status_code=303)
+
+    form = await request.form()
+    if (form.get("confirm_text") or "").strip() != "RESET":
+        return back("Type RESET in the box to confirm. Nothing was changed.")
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        # Checked again on the server: never reuse numbers while patients exist.
+        cursor.execute("SELECT COUNT(*) FROM patients")
+        if int(cursor.fetchone()[0]):
+            return back("Delete all patients first. Nothing was changed.")
+        # Leftovers that could otherwise attach to a new patient with a reused number.
+        for table in ("outsource_payments", "patient_abst_choice", "patient_test_management_audit"):
+            try:
+                cursor.execute(f"DELETE FROM {table}")
+            except Exception:
+                pass  # table not created yet on this database
+        cursor.execute("DELETE FROM sqlite_sequence WHERE name = 'patients'")
+        conn.commit()
+    finally:
+        conn.close()
+    return back("Done. The next patient will be number 1 and out-lab payments are cleared.")
 
 
 # -------------------------------------------------------------
